@@ -15,7 +15,7 @@ showshare = false
 {{< pf-hero image="profile_2024.jpg" name="Smaïne Kahlouch" tagline="Tech Lead · Platform Engineer freelance · Open Source & Cloud Native" >}}
 **Tech Lead et Platform Engineer freelance**, je conçois depuis vingt ans des plateformes cloud-native pensées pour rester sereines en production sans ralentir les développeurs — entre SRE, migrations cloud et encadrement d'équipes (actuellement en mission chez **Electra**).
 
-Côté open source, j'explore surtout la rencontre entre **Kubernetes et l'IA agentique** : je construis des projets comme [Maku](https://maku.ogenki.io) et [RunLore](https://github.com/Smana/runlore) pour transformer le coding autonome et l'investigation d'incidents en workflows audités et reproductibles.
+Côté open source, j'explore surtout la rencontre entre **Kubernetes et l'IA agentique** : je construis des projets comme [Maku](https://maku.build) et [RunLore](https://github.com/Smana/runlore) pour transformer le coding autonome et l'investigation d'incidents en workflows audités et reproductibles.
 
 Ce blog est mon carnet de labo : architectures réelles, compromis de prod et code fonctionnel autour de Kubernetes, GitOps, sécurité, [observabilité](/fr/series/observability/) et [IA agentique](/fr/series/agentic-ai/).
 {{< /pf-hero >}}
@@ -25,7 +25,7 @@ Ce blog est mon carnet de labo : architectures réelles, compromis de prod et co
 La plupart de mes articles s'appuient sur du code fonctionnel, publié sur [GitHub](https://github.com/Smana). Trois projets que je construis et maintiens activement :
 
 {{< pf-cards variant="oss" >}}
-{{< pf-card title="Maku" subtitle="Usine logicielle open source pour Kubernetes" link="https://maku.ogenki.io" featured="true" meta="Kubernetes · Agents en sandbox · Helm · Go" >}}
+{{< pf-card title="Maku" subtitle="Usine logicielle open source pour Kubernetes" link="https://maku.build" featured="true" meta="Kubernetes · Agents en sandbox · Helm · Go" >}}
 Exécutez des agents de code autonomes sur votre propre cluster avec des sandboxes isolées, des rooms de collaboration auditées, des budgets maîtrisés, des routines d'entretien et des merge gates déclaratifs — sans lock-in SaaS.
 {{< /pf-card >}}
 {{< pf-card title="cloud-native-ref" subtitle="Plateforme Kubernetes de référence" link="https://github.com/Smana/cloud-native-ref" meta="EKS · Flux GitOps · Crossplane · Cilium" >}}
