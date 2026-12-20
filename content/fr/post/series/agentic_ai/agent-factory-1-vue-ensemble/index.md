@@ -119,7 +119,7 @@ L’Agent Factory repose sur trois dépôts ([`cloud-native-ref`](https://github
 {{< img src="solution-layers.png" width="800" >}}
 </br>
 
-La plateforme IA est déployée sur le cluster Kubernetes sous la forme d'un **artefact OCI signé**, et désactivée par défaut : rien ne s'active sans une décision explicite. Le cluster s'engage, dans un *contrat* écrit, sur ce qu'il fournit (namespaces, identité, secrets, nœuds gVisor, observabilité).
+La plateforme IA est déployée sur le cluster Kubernetes sous la forme d'un **artefact OCI signé**, et désactivée par défaut : rien ne s'active sans une décision explicite. Le cluster s'engage, dans un *contrat* écrit, sur ce qu'il fournit (namespaces, identité, secrets, nœuds sandbox gVisor / microVM, observabilité).
 
 {{% notice tip "Agent Factory et Maku : qui est qui ? 🎭" %}}
 L'**Agent Factory** est un ensemble de composants open source qui, assemblés, transforment une issue en PR relue. 
@@ -133,7 +133,7 @@ Hormis Maku, chaque brique est un projet open source existant, utilisé pour ce 
 | Brique | Son rôle dans la factory |
 |---|---|
 | [OpenHands](https://github.com/OpenHands/OpenHands) | L'agent lui-même : la boucle et ses outils de développeur |
-| [gVisor](https://gvisor.dev/) et [`agent-sandbox`](https://agent-sandbox.sigs.k8s.io/) | La sandbox de chaque exécution, avec un noyau en espace utilisateur |
+| [Agent Substrate](https://github.com/agent-substrate/substrate) ([gVisor](https://gvisor.dev/) & [Kata](https://katacontainers.io/) microVMs) | Une sandbox sans secret par exécution (`gvisor` pour les dépôts publics, microVM matérielle pour les dépôts internes) |
 | [Crossplane](https://www.crossplane.io/) | Compose, à partir d'une seule ressource, tout ce dont une exécution a besoin |
 | [Cilium](https://cilium.io/) | Le réseau fermé par défaut, ouvert nom par nom |
 | [agentgateway](https://agentgateway.dev/) | La porte de sortie unique : identité, accès aux modèles et aux outils, budgets |

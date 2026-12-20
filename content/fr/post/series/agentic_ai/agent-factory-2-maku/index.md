@@ -100,22 +100,24 @@ Une phrase, une issue, deux agents, un verdict, un merge : qui a fait quoi ? C'e
 
 Maku suit le modèle des **opérateurs Kubernetes** : tout est déclaré dans des CRD (`Task`, `Room`, `AgentRun`, `MergePolicy`…) que quelques contrôleurs écrits en Go réconcilient en boucle. Une tâche est donc une ressource Kubernetes comme une autre : on peut faire un `kubectl get tasks`, et ça, je kiffe ! 😄
 
-{{< img src="maku-components.png" alt="Les composants de Maku : quatre portes d'entrée (coding agent, Web UI, Slack, GitHub), le control plane avec maku-broker, maku-slack, maku-factory et maku-run-controller, la sandbox gVisor de chaque run avec maku-harness et maku-bridge, et maku-gateway comme unique porte de sortie vers les modèles et les outils MCP" width="1300" link="true" caption="Quatre portes d'entrée, un control plane, une sandbox par run." >}}
+{{< img src="maku-components.png" alt="Les composants de Maku : quatre portes d'entrée (coding agent, Web UI, Slack, GitHub), le control plane dans agent-system avec maku-broker, maku-slack, maku-factory, maku-run-controller et maku-bridge (externe), la sandbox Agent Substrate (gVisor ou microVM) de chaque run sans aucun secret à l'intérieur avec maku-harness/opencode et atenet-egress, et maku-gateway comme unique porte de sortie vers les modèles et les outils MCP" width="1300" link="true" caption="Quatre portes d'entrée, un control plane, une sandbox Agent Substrate par run — aucun secret dans la sandbox." >}}
 <br>
 
 Reprenons la démo, composant par composant :
 
 * 📓 **`maku-broker`**, la mémoire. Son planner a rédigé l'issue à partir de mon prompt, via le serveur MCP auquel mon coding agent est branché. Il tient aussi le journal de chaque **room** dans PostgreSQL et sert la Web UI.
 
-* 🏭 **`maku-factory`**, l'aiguilleur. Il a repéré mon issue, créé la `Task`, choisi le workflow et le budget, lancé les agents, puis appliqué le **merge gate** à la fin.
+* 💬 **`maku-slack`**, la passerelle Slack. Il écoute les mentions `@factory`, déroule le même flux de planification dans un thread et poste des points d'étape concis.
 
-* 🚀 **`maku-run-controller`**, le lanceur. Pour chaque agent, il crée un pod isolé dans une sandbox **gVisor**, avec son propre `ServiceAccount` et un réseau fermé par défaut. Sur mon cluster, c'est une composition Crossplane de [cloud-native-ref](https://github.com/Smana/cloud-native-ref) qui joue ce rôle.
+* 🏭 **`maku-factory`**, l'aiguilleur. Il a repéré mon issue, créé la `Task`, choisi le workflow et le budget, lancé les agents, puis appliqué le **merge gate** à la fin. Il expose aussi un service gRPC **`CredentialProvider`** (en mTLS) qui génère les tokens GitHub éphémères à la demande, afin qu'aucun secret ne soit monté dans la sandbox.
 
-* 🤖 **`maku-harness`**, l'agent. C'est l'image qui tourne dans la sandbox : [OpenHands](https://github.com/OpenHands/OpenHands), `gh`, et de quoi ouvrir la PR.
+* 🚀 **`maku-run-controller`**, le lanceur. Pour chaque agent, il crée une sandbox isolée via **[Agent Substrate](https://github.com/agent-substrate/substrate)** (par défaut depuis la `v0.65.0`) : **gVisor** pour les dépôts `public`, et des **microVMs Kata Containers / Cloud Hypervisor** pour les dépôts `internal`, avec un egress fermé par défaut (`ActorEgressPolicy`) et des certificats SPIFFE éphémères émis via `PodCertificateRequest` (Kubernetes `1.37+`). Un mode `pod` reste disponible en repli, notamment pour les démos locales.
 
-* 🌉 **`maku-bridge`**, le messager. Ce sidecar remonte les événements de l'agent vers la room et redescend mes consignes (les *steers*, on y revient plus bas). L'agent, lui, ne détient jamais le token de la room.
+* 🤖 **`maku-harness`**, l'agent. C'est l'image qui tourne dans la sandbox : [OpenHands](https://github.com/OpenHands/OpenHands) par défaut (ou `maku-opencode` pour OpenCode en opt-in), `gh`, et de quoi ouvrir la PR — **sans aucun secret** sur le disque ni en variable d'environnement. Les tokens GitHub et les JWT de modèle sont injectés à la volée hors de la sandbox par `atenet-egress`.
 
-* 🚪 **`maku-gateway`**, la porte de sortie. Il s'agit en fait d'[agentgateway](https://agentgateway.dev/), que Maku se contente de configurer. C'est le seul chemin vers les modèles et les outils MCP. Elle vérifie l'identité de chaque run et applique les plafonds de dépense : c'est d'elle que viennent le budget et le coût affichés dans la room.
+* 🌉 **`maku-bridge`**, le messager. Déployé **hors de la sandbox** dans `agent-system` (il communique avec le harnais en mTLS via `atenet-router`, avec repli en sidecar natif en mode `pod`), il remonte les événements de l'agent vers la room et redescend mes consignes (les *steers*, on y revient plus bas). L'agent, lui, ne détient jamais le token de la room.
+
+* 🚪 **`maku-gateway`**, la porte de sortie. Il s'agit en fait d'[agentgateway](https://agentgateway.dev/), que Maku se contente de configurer. C'est le seul chemin vers les modèles et les outils MCP. Elle vérifie l'identité de chaque run (injectée par `atenet-egress`) et applique les plafonds de dépense : c'est d'elle que viennent le budget et le coût affichés dans la room.
 
 Côté GitHub, chez moi, trois GitHub Apps se partagent les droits : celle de la factory (issues, labels, commentaires), celle des agents (qui poussent une branche et ouvrent la PR), et celle du *merger*, la seule autorisée à merger.
 
@@ -137,14 +139,14 @@ Pourquoi ne pas se contenter des logs du pod ? Parce qu'ils disparaissent avec l
 
 * 👥 **Partagée** : une room accueille plusieurs humains et agents. Tout le monde suit et échange, mais un seul *driver* à la fois peut réorienter l'agent, et celui qui a guidé un run ne peut pas approuver ses demandes.
 
-Dans la Web UI, l'encadré **NEXT** dit en une phrase ce qui est attendu de vous :
+Dans la Web UI, le bandeau d'état et la carte **Needs you** disent en une ligne ce qui est attendu de vous :
 
-{{< img src="maku-room.png" alt="Une room Maku qui attend un mainteneur : l'état « Waiting — review and approve PR #530 », le budget en tokens et en dollars, le verdict approve du reviewer, l'encadré NEXT qui explique que le merge gate est en shadow et qu'un mainteneur approuve le commit courant, la carte « Approve the pull request » sous « Needs you », et le rail avec l'implementer et le reviewer, chacun avec sa durée et son coût" width="1100" caption="Une room qui attend mon approbation : la prochaine étape, l'action à faire, et ce qu'a coûté chaque étape (à manipuler dans la [démo interactive](https://maku.build/demo/))." >}}
+{{< img src="maku-room.png" alt="Une room Maku qui attend une réponse : le bandeau « Waiting — answer the question on issue #771 », le budget en tokens, le mode du merge gate (docs · shadow), la carte « Answer the scoper's question » sous « Needs you », le rail Runs à droite avec le scoper et les étapes prévues, et le champ en bas pour ajouter une consigne au prochain run" width="1100" caption="Une room qui attend mon retour : l'action à faire, le budget, le rail des étapes et la boîte de consigne (à manipuler dans la [démo interactive](https://maku.build/demo/))." >}}
 <br>
 
-Et quand plusieurs tâches tournent en parallèle, celles qui ont besoin de vous remontent en tête de liste :
+Et quand plusieurs tâches tournent en parallèle, la liste des rooms fait remonter en tête celles qui ont besoin de vous (à côté des vues **Projects**, **Routines**, **Policies** et **Learning**) :
 
-{{< img src="maku-rooms.png" alt="La liste des rooms de Maku filtrée sur ce qui m'attend : chaque tâche qui attend un humain porte un badge qui dit pourquoi (review, failed), avec son dépôt, son état, sa PR et sa dernière activité ; New task, en haut à droite, transforme une demande en issue" width="1100" caption="La liste des rooms : « Needs you » d'abord." >}}
+{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Policies, Learning), les filtres (Mine, Needs me, Following, Closed), le bouton New task et une tâche qui attend un humain avec le badge question sous NEEDS YOU" width="1100" caption="La liste des rooms : ce qui attend votre action ressort immédiatement." >}}
 <br>
 
 ## 🚪 Les autres portes d'entrée
@@ -214,7 +216,7 @@ Le merge automatique, lui, se mérite. Une `MergePolicy` décrit une famille de 
 
 ## 🧭 La factory chez vous ?
 
-**Maku se suffit à lui-même.** Un cluster Kubernetes, un chart Helm, et vous branchez ce que vous avez déjà : votre fournisseur OIDC, votre PostgreSQL, votre CNI. Rien ne vous oblige à reprendre mon infrastructure. Et pour un premier essai, `task demo` monte le tout sur un laptop en un quart d'heure (sans sandbox gVisor, sur un dépôt public, avec votre propre clé de modèle).
+**Maku se suffit à lui-même.** Un cluster Kubernetes, un chart Helm, et vous branchez ce que vous avez déjà : votre fournisseur OIDC, votre PostgreSQL, votre CNI. Rien ne vous oblige à reprendre mon infrastructure. Et pour un premier essai, `task demo` monte le tout sur un laptop en un quart d'heure (en mode `pod`, sans Agent Substrate ni gVisor, sur un dépôt public, avec votre propre clé de modèle).
 
 Dans mon cas, j'ai réparti les choses sur trois dépôts (on en parlait dans l'[article précédent](/fr/post/series/agentic_ai/agent-factory-1-vue-ensemble/)) :
 
@@ -236,7 +238,7 @@ La boussole, elle, n'a pas bougé : que ce soit **naturel pour le développeur**
 
 Quelques limites à connaître :
 
-* le planner ne lit que les dépôts publics ;
+* la planification conversationnelle sur un dépôt privé est opt-in (elle demande une route de planner `internal` et une validation explicite ; sinon, on crée l'issue directement ou via un handoff structuré) ;
 * l'approbation qui vaut merge est une option, désactivée par défaut ;
 * je suis pour l'instant le seul mainteneur à l'utiliser au quotidien ;
 * le coût d'une tâche dépend beaucoup du modèle choisi.
@@ -249,4 +251,4 @@ Dans le prochain article, on regardera de près les **workflows** et les **merge
 * [Démo : la version longue du screencast (sur maku.build)](https://maku.build/) et [la room interactive à manipuler](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref) : le déploiement de référence · [documentation](https://airef.ogenki.io/) · [Maku sur Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [état du déploiement](https://airef.ogenki.io/docs/status/)
 * [ADR-0057 : pourquoi `ai-native-ref` a son propre dépôt](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)
-* [agentgateway](https://agentgateway.dev/) · [OpenHands](https://github.com/OpenHands/OpenHands) · [gVisor](https://gvisor.dev/) · [gitleaks](https://github.com/gitleaks/gitleaks) · [Model Context Protocol](https://modelcontextprotocol.io/)
+* [Agent Substrate](https://github.com/agent-substrate/substrate) ([sandboxing dans Maku](https://maku.build/docs/concepts/sandboxing/)) · [gVisor](https://gvisor.dev/) · [Kata Containers](https://katacontainers.io/) · [agentgateway](https://agentgateway.dev/) · [OpenHands](https://github.com/OpenHands/OpenHands) · [gitleaks](https://github.com/gitleaks/gitleaks) · [Model Context Protocol](https://modelcontextprotocol.io/)
