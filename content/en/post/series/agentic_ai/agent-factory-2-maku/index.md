@@ -100,7 +100,7 @@ One sentence, one issue, two agents, a verdict, a merge: who did what? Time to l
 
 Maku follows the **Kubernetes operator** pattern: everything is declared in CRDs (Custom Resource Definitions—`Task`, `Room`, `AgentRun`, `MergePolicy`…) that a handful of Go controllers reconcile continuously. So a task is a Kubernetes resource like any other—you can run `kubectl get tasks`, and I love that! 😄
 
-{{< img src="maku-components.png" alt="Maku's components: four ways in (coding agent, Web UI, Slack, GitHub), the control plane with maku-broker, maku-slack, maku-factory and maku-run-controller, the gVisor sandbox of each run with maku-harness and maku-bridge, and maku-gateway as the only way out to the models and MCP tools" width="1300" link="true" caption="Four ways in, one control plane, one sandbox per run." >}}
+{{< img src="maku-components.png" alt="Maku's components: four ways in (coding agent, Web UI, Slack, GitHub), the control plane in agent-system with maku-broker, maku-slack, maku-factory, maku-run-controller and external maku-bridge, the Agent Substrate sandbox (gVisor or microVM) of each run with zero secrets inside running maku-harness/opencode and atenet-egress, and maku-gateway as the only way out to the models and MCP tools" width="1300" link="true" caption="Four ways in, one control plane, one Agent Substrate sandbox per run — zero secrets inside the sandbox." >}}
 <br>
 
 Let's replay the demo, one component at a time:
@@ -109,15 +109,15 @@ Let's replay the demo, one component at a time:
 
 * 💬 **`maku-slack`**, the Slack bridge. It listens for `@factory` mentions, runs the same planning flow in a thread, and posts concise status updates.
 
-* 🏭 **`maku-factory`**, the dispatcher. It picked up my issue, created the `Task`, chose the workflow and the budget, started the agents, then applied the **merge gate** at the end.
+* 🏭 **`maku-factory`**, the dispatcher. It picked up my issue, created the `Task`, chose the workflow and the budget, started the agents, then applied the **merge gate** at the end. It also serves an mTLS gRPC **`CredentialProvider`** that mints short-lived GitHub tokens on demand so no secret ever gets mounted inside the sandbox.
 
-* 🚀 **`maku-run-controller`**, the launcher. For each agent, it creates an isolated pod in a **gVisor** sandbox, with its own `ServiceAccount` and default-deny networking. On my cluster, a Crossplane composition from [cloud-native-ref](https://github.com/Smana/cloud-native-ref) handles that.
+* 🚀 **`maku-run-controller`**, the launcher. For each agent, it creates an isolated sandbox through **[Agent Substrate](https://github.com/agent-substrate/substrate)** (the default since `v0.65.0`): **gVisor** for `public` repositories and hardware-virtualized **Kata Containers / Cloud Hypervisor microVMs** for `internal` ones, with default-deny egress (`ActorEgressPolicy`) and short-lived SPIFFE certificates issued via Kubernetes `1.37+` `PodCertificateRequest`. A `pod` mode remains available as a fallback, notably for local demos.
 
-* 🤖 **`maku-harness`**, the agent. It's the image that runs in the sandbox: [OpenHands](https://github.com/OpenHands/OpenHands), `gh`, and everything needed to open a PR.
+* 🤖 **`maku-harness`**, the agent. It's the image that runs in the sandbox: [OpenHands](https://github.com/OpenHands/OpenHands) by default (or opt-in `maku-opencode` for OpenCode), `gh`, and everything needed to open a PR—with **zero secrets** on disk or in environment variables. GitHub tokens and model JWTs are injected at egress outside the sandbox by `atenet-egress`.
 
-* 🌉 **`maku-bridge`**, the messenger. This sidecar streams the agent's events up to the room and sends my instructions back down (the *steers*—more on those below). The agent itself never holds the room's token.
+* 🌉 **`maku-bridge`**, the messenger. Deployed **outside the sandbox** in `agent-system` (talking to the harness over `atenet-router` mTLS, with a native sidecar fallback in `pod` mode), it streams the agent's events up to the room and sends my instructions back down (the *steers*—more on those below). The agent itself never holds the room's token.
 
-* 🚪 **`maku-gateway`**, the way out. Under the hood, it's just [agentgateway](https://agentgateway.dev/), configured by Maku. It's the only path to the models and the MCP tools. It verifies each run's identity and enforces the spending caps—the budget and cost shown in the room come from there.
+* 🚪 **`maku-gateway`**, the way out. Under the hood, it's just [agentgateway](https://agentgateway.dev/), configured by Maku. It's the only path to the models and the MCP tools. It verifies each run's identity (injected by `atenet-egress`) and enforces the spending caps—the budget and cost shown in the room come from there.
 
 On the GitHub side, my setup splits permissions across three GitHub Apps:
 
@@ -143,14 +143,14 @@ Why not settle for the pod's logs? Because they disappear as soon as the pod is 
 
 * 👥 **Shared**: a room hosts several humans and agents. Everyone can follow along and chat, but only one *driver* at a time can redirect the agent, and whoever guided a run can't approve its requests.
 
-In the Web UI, the **NEXT** box tells you in one sentence what you need to do next:
+In the Web UI, the status banner and the **Needs you** card tell you in one line what you need to do next:
 
-{{< img src="maku-room.png" alt="A Maku room waiting for a maintainer: the status “Waiting — review and approve PR #530”, the token and dollar budget, the reviewer's approve verdict, the NEXT box explaining that the merge gate is in shadow so a maintainer approves the current commit, the “Approve the pull request” card under “Needs you”, and the rail with the implementer and the reviewer, each with its time and cost" width="1100" caption="A room waiting for my approval: the next step, the action to take, and what each stage cost (try it in the [interactive demo](https://maku.build/demo/))." >}}
+{{< img src="maku-room.png" alt="A Maku room waiting for an answer: the banner “Waiting — answer the question on issue #771”, the token budget, the merge gate mode (docs · shadow), the “Answer the scoper's question” card under “Needs you”, the Runs rail on the right showing the scoper and upcoming stages, and the bottom box to add an instruction for the next run" width="1100" caption="A room waiting for my input: the action to take, the budget, the stage rail, and the instruction box (try it in the [interactive demo](https://maku.build/demo/))." >}}
 <br>
 
-And when several tasks run in parallel, the ones that need you rise to the top of the list:
+And when several tasks run in parallel, the room list puts the ones that need you right at the top (alongside the **Projects**, **Routines**, **Policies**, and **Learning** views):
 
-{{< img src="maku-rooms.png" alt="The list of Maku rooms filtered to what needs me: each task waiting on a human carries a badge saying why (review, failed), with its repository, status, PR and latest activity; New task, top right, plans a request into an issue" width="1100" caption="The room list: “Needs you” first." >}}
+{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Policies, Learning), filters (Mine, Needs me, Following, Closed), the New task button, and a task waiting on a human with the question badge under NEEDS YOU" width="1100" caption="The room list: what needs your input stands out right away." >}}
 <br>
 
 ## 🚪 Other ways in
@@ -227,7 +227,7 @@ Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk cha
 
 ## 🧭 Running it yourself
 
-**Maku stands on its own.** Bring a Kubernetes cluster and a Helm chart, and plug in what you already have—your OIDC provider, PostgreSQL, and CNI. You don't have to adopt my stack at all. And for a first try, `task demo` brings the whole thing up on a laptop in about 15 minutes (without gVisor, against a public repo, using your own model API key).
+**Maku stands on its own.** Bring a Kubernetes cluster and a Helm chart, and plug in what you already have—your OIDC provider, PostgreSQL, and CNI. You don't have to adopt my stack at all. And for a first try, `task demo` brings the whole thing up on a laptop in about 15 minutes (in `pod` mode, without Agent Substrate or gVisor, against a public repo, using your own model API key).
 
 In my case, I've split things across three repositories (covered in the [previous post](/post/series/agentic_ai/agent-factory-1-overview/)):
 
@@ -249,7 +249,7 @@ My north star hasn't changed, though: it has to feel **natural for the developer
 
 A few things to keep in mind:
 
-* The planner only reads public repositories.
+* Conversational planning on private repositories is opt-in (it requires an `internal` planner route and explicit acknowledgement; otherwise file the issue directly or use structured handoff).
 * Approve-to-merge is opt-in (off by default).
 * For now, I'm the only maintainer using it day to day.
 * The cost of a task depends heavily on the model you pick.
@@ -262,4 +262,4 @@ In the next post, we'll take a close look at **workflows** and **merge policies*
 * [Demo: the long screencast (on maku.build)](https://maku.build/) and [the interactive room to explore](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref): the reference deployment · [documentation](https://airef.ogenki.io/) · [Maku on Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [deployment status](https://airef.ogenki.io/docs/status/)
 * [ADR-0057: why `ai-native-ref` has its own repository](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)
-* [agentgateway](https://agentgateway.dev/) · [OpenHands](https://github.com/OpenHands/OpenHands) · [gVisor](https://gvisor.dev/) · [gitleaks](https://github.com/gitleaks/gitleaks) · [Model Context Protocol](https://modelcontextprotocol.io/)
+* [Agent Substrate](https://github.com/agent-substrate/substrate) ([sandboxing in Maku](https://maku.build/docs/concepts/sandboxing/)) · [gVisor](https://gvisor.dev/) · [Kata Containers](https://katacontainers.io/) · [agentgateway](https://agentgateway.dev/) · [OpenHands](https://github.com/OpenHands/OpenHands) · [gitleaks](https://github.com/gitleaks/gitleaks) · [Model Context Protocol](https://modelcontextprotocol.io/)

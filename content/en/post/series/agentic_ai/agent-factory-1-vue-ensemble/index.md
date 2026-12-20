@@ -120,7 +120,7 @@ The Agent Factory is built on three repositories ([`cloud-native-ref`](https://g
 {{< img src="solution-layers.png" width="800" >}}
 </br>
 
-The AI platform is delivered to the Kubernetes cluster as a **signed OCI artifact**, disabled by default: nothing turns on without an explicit decision. The cluster, for its part, commits in a written *contract* to what it provides (namespaces, identity, secrets, gVisor nodes, observability).
+The AI platform is delivered to the Kubernetes cluster as a **signed OCI artifact**, disabled by default: nothing turns on without an explicit decision. The cluster, for its part, commits in a written *contract* to what it provides (namespaces, identity, secrets, gVisor / microVM sandbox nodes, observability).
 
 {{% notice tip "Agent Factory and Maku: who does what? 🎭" %}}
 The **Agent Factory** is a set of open source components that, put together, turn an issue into a reviewed pull request.
@@ -134,7 +134,7 @@ Apart from Maku, every building block is an existing open source project, used f
 | Building block | What it does in the factory |
 |---|---|
 | [OpenHands](https://github.com/OpenHands/OpenHands) | The agent itself: the loop and its developer tools |
-| [gVisor](https://gvisor.dev/) and [`agent-sandbox`](https://agent-sandbox.sigs.k8s.io/) | One sandbox per run, with a user-space kernel |
+| [Agent Substrate](https://github.com/agent-substrate/substrate) ([gVisor](https://gvisor.dev/) & [Kata](https://katacontainers.io/) microVMs) | One zero-secret sandbox per run (`gvisor` for public repos, hardware microVM for internal) |
 | [Crossplane](https://www.crossplane.io/) | Builds everything a run needs from a single resource |
 | [Cilium](https://cilium.io/) | A network closed by default, opened one hostname at a time |
 | [agentgateway](https://agentgateway.dev/) | The single way out: identity, access to models and tools, budgets |
