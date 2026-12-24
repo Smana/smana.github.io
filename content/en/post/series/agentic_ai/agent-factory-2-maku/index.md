@@ -42,7 +42,7 @@ This time, I'm skipping the architecture diagram up front. Let's start with a de
   Your browser does not support video playback.
 </video>
 </center>
-<center><i>The long version (2 minutes) and the interactive room live on <a href="https://maku.build/">maku.build</a>.</i></center>
+<center><i>A more recent run, seen from its room, and the interactive room live on <a href="https://maku.build/">maku.build</a>.</i></center>
 <br>
 
 Some context: I'm working on [airef.ogenki.io](https://airef.ogenki.io/) and along the way, I spot a mistake in the configuration reference—the Slack app's budget shows the wrong values.

@@ -42,7 +42,7 @@ Cette fois, je ne vais pas commencer par l'architecture. Partons d'un cas hyper 
   Votre navigateur ne supporte pas la lecture vidéo.
 </video>
 </center>
-<center><i>La version longue (2 minutes) et la room interactive sont sur <a href="https://maku.build/">maku.build</a>.</i></center>
+<center><i>Un run plus récent, vu depuis sa room, et la room interactive sont sur <a href="https://maku.build/">maku.build</a>.</i></center>
 <br>
 
 Le contexte : je travaille sur [airef.ogenki.io](https://airef.ogenki.io/) et, en passant, je remarque une erreur dans la référence de configuration : le budget de l'app Slack n'affiche pas les bonnes valeurs.
