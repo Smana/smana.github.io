@@ -141,12 +141,12 @@ Pourquoi ne pas se contenter des logs du pod ? Parce qu'ils disparaissent avec l
 
 Dans la Web UI, le bandeau d'état et la carte **Needs you** disent en une ligne ce qui est attendu de vous :
 
-{{< img src="maku-room.png" alt="Une room Maku qui attend une réponse : le bandeau « Waiting — answer the question on issue #771 », le budget en tokens, le mode du merge gate (docs · shadow), la carte « Answer the scoper's question » sous « Needs you », le rail Runs à droite avec le scoper et les étapes prévues, et le champ en bas pour ajouter une consigne au prochain run" width="1100" caption="Une room qui attend mon retour : l'action à faire, le budget, le rail des étapes et la boîte de consigne (à manipuler dans la [démo interactive](https://maku.build/demo/))." >}}
+{{< img src="maku-room.png" alt="Une room Maku qui attend une approbation : le bandeau « Waiting — review and approve PR #33 », le budget consommé, le mode du merge gate (review · unarmed), la carte « Approve the pull request? » sous « Needs you », le début du bilan, le rail Runs à droite avec l'implementer, le reviewer et la revue du mainteneur en attente, et en bas le champ d'une ligne pour ajouter une consigne au prochain run" width="1100" caption="Une room qui attend mon retour : l'action à faire, le budget, le rail des étapes et la boîte de consigne (à manipuler dans la [démo interactive](https://maku.build/demo/))." >}}
 <br>
 
 Et quand plusieurs tâches tournent en parallèle, la liste des rooms fait remonter en tête celles qui ont besoin de vous (à côté des vues **Projects**, **Routines**, **Policies** et **Learning**) :
 
-{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Policies, Learning), les filtres (Mine, Needs me, Following, Closed), le bouton New task et une tâche qui attend un humain avec le badge question sous NEEDS YOU" width="1100" caption="La liste des rooms : ce qui attend votre action ressort immédiatement." >}}
+{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Policies, Learning), le bouton New task, les onglets Open et Closed, et trois tâches regroupées sous Needs you, chacune avec sa raison et un bouton Review ou Retry, au-dessus des tâches terminées" width="1100" caption="La liste des rooms : ce qui attend votre action ressort immédiatement." >}}
 <br>
 
 ## 🚪 Les autres portes d'entrée

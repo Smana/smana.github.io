@@ -145,12 +145,12 @@ Why not settle for the pod's logs? Because they disappear as soon as the pod is 
 
 In the Web UI, the status banner and the **Needs you** card tell you in one line what you need to do next:
 
-{{< img src="maku-room.png" alt="A Maku room waiting for an answer: the banner “Waiting — answer the question on issue #771”, the token budget, the merge gate mode (docs · shadow), the “Answer the scoper's question” card under “Needs you”, the Runs rail on the right showing the scoper and upcoming stages, and the bottom box to add an instruction for the next run" width="1100" caption="A room waiting for my input: the action to take, the budget, the stage rail, and the instruction box (try it in the [interactive demo](https://maku.build/demo/))." >}}
+{{< img src="maku-room.png" alt="A Maku room waiting for an approval: the banner “Waiting — review and approve PR #33”, the budget spent, the merge gate mode (review · unarmed), the “Approve the pull request?” card under “Needs you”, the start of the outcome, the Runs rail on the right with the implementer, the reviewer and the maintainer review still waiting, and the one-line box at the bottom to add an instruction for the next run" width="1100" caption="A room waiting for my input: the action to take, the budget, the stage rail, and the instruction box (try it in the [interactive demo](https://maku.build/demo/))." >}}
 <br>
 
 And when several tasks run in parallel, the room list puts the ones that need you right at the top (alongside the **Projects**, **Routines**, **Policies**, and **Learning** views):
 
-{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Policies, Learning), filters (Mine, Needs me, Following, Closed), the New task button, and a task waiting on a human with the question badge under NEEDS YOU" width="1100" caption="The room list: what needs your input stands out right away." >}}
+{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Policies, Learning), the New task button, the Open and Closed tabs, and three tasks grouped under Needs you, each with its reason and a Review or Retry button, above the finished ones" width="1100" caption="The room list: what needs your input stands out right away." >}}
 <br>
 
 ## 🚪 Other ways in
