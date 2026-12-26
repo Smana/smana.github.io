@@ -2,7 +2,8 @@
 author = "Smaine Kahlouch"
 title = "Self-hosted LLM stack: a solid foundation for an open-weight platform built to evolve"
 date = "2026-05-13"
-summary = "A self-hosted platform to run open-weight models on Kubernetes: declarative `InferenceService`, autoscaling on GPU signals, end-to-end GitOps. A foundation designed to evolve with the ecosystem."
+lastmod = "2026-12-26"
+summary = "A self-hosted platform to run open-weight models on Kubernetes: slim `InferenceService` v0.10.0, signed OCI `ImageVolume` weights, KEDA scale-to-zero, and `agentgateway`. A lean foundation designed to evolve."
 featured = true
 codeMaxLines = 30
 usePageBundles = true
@@ -16,34 +17,44 @@ thumbnail = "thumbnail.png"
 This article follows [Agentic Coding: concepts and hands-on use cases](/post/series/agentic_ai/ai-coding-agent/) (the fundamentals of coding agents) and [A few months with Claude Code](/post/series/agentic_ai/ai-coding-tips/) (daily tips and lessons learned). **Here, we take a step back**: what can we reasonably do self-hosted today?
 {{% /notice %}}
 
-I now use agentic coding on a daily basis, like many of us. I'm overall happy with my Claude Code experience, but I keep a close eye on the **open-weight ecosystem**[^open-weight], which is also rapidly evolving: Qwen, Llama, Mistral, GLM, DeepSeek — and on the fierce competition between the various players in the space.
+{{% notice info "Update — December 2026" %}}
+Six months after the original post, the serving layer was **redesigned from the ground up** across [`ai-native-ref`](https://github.com/Smana/ai-native-ref) (PRs #784–#795) and [`crossplane-configuration`](https://github.com/Smana/crossplane-configuration) `v0.10.0` to be dramatically simpler, safer, and cheaper to keep around:
+
+1. **Model weights** — Amazon S3 Files (NFS / EFS CSI) is gone. Weights now ship as digest-pinned, **cosign-signed OCI `ImageVolume`** artifacts in private ECR / Artifact Registry, built by GitHub Actions (`.github/workflows/model-weights.yaml`, `weights_image.py` + `oras`). Zero runtime Hugging Face egress, zero CSI driver.
+2. **`InferenceService` v0.10.0 + true scale-to-zero** — slim `v1alpha1` API (digest-only `model.image`, no S3/PVC/HF download path). KEDA stops the model after 30 minutes idle and wakes it on `agentgateway_requests_total` with **no hosted fallback** (immediate HTTP `503` while cold, [ADR-0067](https://airef.ogenki.io/docs/decisions/0067-scale-to-zero-on-gateway-metric-without-fallback/)). Karpenter runs Bottlerocket `aws-k8s-1.37-nvidia` (`WhenEmpty`, 1-GPU cap), and a throwaway `model-lab/lab.sh` script handles 2-hour one-off trials.
+3. **Gateway consolidation ([ADR-0066](https://airef.ogenki.io/docs/decisions/0066-one-gateway-technology-for-serving-and-agents/))** — Envoy AI Gateway, vLLM Semantic Router (Iris), the global rate-limit server, and its Valkey are retired in favor of the shared **`agentgateway`** controller (`agentgateway-system`). `ai-gateway` stays strictly isolated from Maku's `agent-gateway`: per-client keys pushed to OpenBao via `PushSecret`, separate local limits, separate network policies, and no classifier in the hot path.
+
+The sections below reflect this December 2026 architecture; the original May 2026 captures are kept and captioned for context.
+{{% /notice %}}
+
+I now use agentic coding daily, like many of us. I'm happy with my Claude Code setup overall, but I keep a close eye on the **open-weight ecosystem**[^open-weight], which keeps moving fast: Qwen, Gemma, Mistral, GLM, DeepSeek — and the fierce race between labs.
 
 [^open-weight]: For the precise definition — and the distinction from *open-source* — see [Open Weights, by the Open Source Initiative](https://opensource.org/ai/open-weights).
 
-So I set myself a challenge: **how could we host our own LLMs in our own infrastructure?** Data sovereignty, model choice, vendor independence, and above all — the technical curiosity to see what's *really* feasible today with the modern tools at our disposal.
+So I set myself a challenge: **how could we host our own LLMs inside our own infrastructure?** Data sovereignty, model choice, vendor independence, and above all the curiosity to see what's *actually* practical today with modern Kubernetes tooling.
 
 {{% notice note "This article is a demonstration" %}}
-The models deployed here are **7-8B parameters**, served on a **L4 24GB GPU**. On complex agentic tasks, they fall **well short of** a Sonnet 4.6 or an Opus 4.7 — they hallucinate more, loop on errors where a _frontier_ model breezes through.
+In May 2026, the demo kept four **7-8B parameter** models warm around the clock on **L4 24GB GPUs**. In December 2026, we run **one default model** — **Gemma 4 26B-A4B (NVFP4)** — on a **spot L4** with **scale-to-zero**. The quality jump is real, though on complex agentic tasks a single-L4 model still trails _frontier_ models.
 
-The open-weight models that could *truly* compete (DeepSeek V4 Pro, Kimi K2.6) require hardware that's simply out of reach for personal use.
+The open-weight models that truly go toe-to-toe (DeepSeek V4 Pro, Kimi K2.6) still require hardware well beyond personal reach.
 
-This article aims to **lay the foundations** of an alternative meant to evolve as the ecosystem catches up, and demonstrates what's *already* possible today — even with modest models.
+This article aims to **lay down lean, realistic foundations** you can keep alive without burning money while the ecosystem keeps catching up.
 {{% /notice %}}
 
 ## :dart: Goals
 
-* Understand the **building blocks of a modern self-hosted LLM stack** on Kubernetes
-* Discover the technical choices made: open-weight models, **vLLM Production Stack**, smart routing, autoscaling on GPU signals
-* See how this platform is consumed from three clients: **OpenWebUI**, **Continue VSCode**, **OpenCode CLI**
-* Honestly evaluate what works, what doesn't, and what it really costs
+* Understand the **building blocks of a lean self-hosted LLM stack** on Kubernetes
+* Walk through the December 2026 choices: **signed OCI `ImageVolume` weights**, **`InferenceService` v0.10.0**, **KEDA scale-to-zero with no fallback**, and a single gateway stack on **`agentgateway`**
+* See how clients connect: **OpenWebUI**, **Continue VSCode**, **OpenCode CLI** (plus Claude Code and Codex CLI)
+* Honestly look at what we simplified, what broke along the way (looking at you, S3 Files and Iris…), and what it really costs
 
-{{% notice tip "The reference repo" %}}
-The whole stack is deployed via GitOps from [**cloud-native-ref**](https://cnref.ogenki.io) ([source on GitHub](https://github.com/Smana/cloud-native-ref)) — beyond the LLM layer, the project illustrates **a complete cloud-native ecosystem**, running on both AWS EKS and GCP GKE:
+{{% notice tip "The reference repos" %}}
+The AI layer now lives in its own repository, [**`ai-native-ref`**](https://airef.ogenki.io) ([source on GitHub](https://github.com/Smana/ai-native-ref)), deployed via GitOps onto [**`cloud-native-ref`**](https://cnref.ogenki.io) ([source on GitHub](https://github.com/Smana/cloud-native-ref)) — running on both AWS EKS and GCP GKE:
 
-* **GitOps** — Flux, continuous reconciliation
-* **Platform engineering** — Crossplane (one YAML claim generates all the Kubernetes plumbing)
+* **GitOps** — Flux, continuous reconciliation (`OCIRepository/ai-native-ref`)
+* **Platform engineering** — Crossplane (`InferenceService` `v0.10.0` in [`crossplane-configuration`](https://github.com/Smana/crossplane-configuration))
 * **Observability** — VictoriaMetrics, VictoriaLogs, Grafana
-* **Security & access** — secret management + private exposure via Tailscale
+* **Security & access** — OpenBao, External Secrets (`PushSecret`), private exposure via Tailscale
 
 {{% /notice %}}
 
@@ -51,254 +62,315 @@ The whole stack is deployed via GitOps from [**cloud-native-ref**](https://cnref
 
 ## :world_map: Stack overview
 
-Before diving into the heart of the matter, here's a bird's-eye view:
+Here is the **December 2026** architecture, stripped down to what earns its keep:
 
-{{< img src="architecture-vllm.png" width="1200" >}}
+```text
+  Hugging Face (pinned commit)
+            │
+            ▼
+  GitHub Actions (model-weights.yaml)
+  weights_image.py + oras + cosign
+            │
+            ▼  (single digest, keyless signed)
+  ECR / Artifact Registry (xplane-models)
+            │
+            │ read-only ImageVolume (NVMe RAID0)
+            ▼
+  ┌──────────────────────────────────────────────────────────┐
+  │ EKS / GKE cluster (private Tailscale access)             │
+  │                                                          │
+  │  OpenCode / OpenWebUI / promptfoo                        │
+  │    (1 API key per client, generated → OpenBao)           │
+  │         │                                                │
+  │         ▼                                                │
+  │  ai-gateway (agentgateway, isolated from Maku)           │
+  │    ├─ strict auth before routing (strips Authorization)  │
+  │    ├─ /v1/chat/completions, /v1/completions              │
+  │    ├─ /v1/messages, /v1/responses                        │
+  │    └─ agentgateway_requests_total ──► KEDA ScaledObject  │
+  │         │                              │                 │
+  │         │ (immediate 503 when stopped, │ wake + stop     │
+  │         │  no hosted fallback)         │ after 30m idle  │
+  │         ▼                              ▼                 │
+  │  vLLM Deployment (0 or 1 pod on gpu-l4 Spot, 1 GPU cap)  │
+  │    └─ Karpenter Bottlerocket 1.37 (WhenEmpty)            │
+  └──────────────────────────────────────────────────────────┘
+```
 
-The stack is organized into **three layers**, which we'll walk through from the foundation up to the front door:
+The stack still breaks into **three layers**, from the foundation up to the front door:
 
-1. **Storage** — model weights pooled on a shared volume.
-2. **Inference** — a _fleet_ of **vLLM** pods serving models on GPU.
-3. **Access** — the **Envoy AI Gateway** at the front, and the **vLLM Semantic Router** that dynamically picks the model when needed.
+1. **Storage** — model weights packaged as **signed OCI images** (`ImageVolume`), mounted read-only on local NVMe.
+2. **Inference** — one **vLLM** pod scaling to zero on a spot L4 GPU (`0` or `1` replica), driven by KEDA and Karpenter.
+3. **Access** — **`ai-gateway`** running on **`agentgateway`**, sharing only the controller with Maku while staying completely isolated at runtime.
 
-The whole thing is driven by **GitOps** (Flux reconciles everything from [`cloud-native-ref`](https://github.com/Smana/cloud-native-ref)) and exposed privately via **Tailscale** — no data leaves the infrastructure. Each layer is detailed in the sections that follow.
+For comparison, here is the original **May 2026** diagram (before the redesign — S3 Files, Envoy AI Gateway, and Semantic Router Iris):
+
+{{< img src="architecture-vllm.png" width="1200" caption="Original May 2026 architecture (archived): S3 Files, 4 always-warm models, Envoy AI Gateway, and vLLM Semantic Router (Iris). Replaced in December 2026 by the layout above." >}}
 
 ---
 
 ## :electric_plug: The centerpiece: the `InferenceService` abstraction
 
-If you've read some of [my previous articles](/post/crossplane_composition_functions/), you know I particularly like `Crossplane` for providing the right abstraction to end users. It's one of my essential components and lets me expose a **simple, fit-for-purpose interface**. I already have a few: `App`, `SQLInstance`, `EPI` — and now `InferenceService`. All of them are packaged and versioned in a dedicated repository: [crossplane-configuration](https://github.com/Smana/crossplane-configuration).
+If you've read [my previous Crossplane posts](/post/crossplane_composition_functions/), you know how much I value giving users a **small, purpose-built interface**. `InferenceService` lives in [crossplane-configuration](https://github.com/Smana/crossplane-configuration) and moved to **`v0.10.0`** with a much slimmer `v1alpha1` API ([full reference](https://airef.ogenki.io/docs/reference/inference-service/)).
 
 ### Declaring a new model
 
-Concretely, exposing a new LLM on the platform boils down to adding a YAML file like this:
+No more `repository`, no more Hugging Face `revision`, no `preload`, no `routing.tier`. A minimal claim names an **immutable OCI digest** and defaults to scale-to-zero (`minReplicas: 0`, `idleSeconds: 1800`):
 
 ```yaml
+# From the v0.10.0 reference (apps/base/ai/llm/)
 apiVersion: cloud.ogenki.io/v1alpha1
 kind: InferenceService
 metadata:
-  name: xplane-my-new-model
+  name: xplane-example
   namespace: llm
 spec:
   model:
-    repository: Qwen/Qwen3-8B
-    revision: <hf-commit-sha>
-    quantization: fp8
+    image: registry.example/xplane-models/example@sha256:0000000000000000000000000000000000000000000000000000000000000001
     contextWindow: 32768
-    toolCallParser: hermes
-    preload:
-      enabled: true
-  gpu:
-    count: 1
-  routing:
-    tier: medium
-    specialty: general
-  scaling:
-    minReplicas: 1
-    maxReplicas: 2
+    maxNumSeqs: 8
+  gateway:
+    enabled: true
 ```
 
-A few seconds after the push, Flux reconciles, the Crossplane composition fires, and **all required Kubernetes resources are applied automatically**.
+When you need more control, the claim still supports `toolCallParser`, `reasoningParser`, CEL-guarded `engineArgs`, `cache.kvOffload`, `loraAdapters[]`, `gateway.canaries[]`, and `gateway.completions: true` (one claim per gateway for `/v1/completions`).
 
 ### What the composition generates for us
 
-From this _Claim_, about a dozen Kubernetes resources are created. Beyond the usual suspects (`Service`, `ServiceAccount`, `ExternalSecret`), six deserve a closer look:
+The preload Job and second `CiliumNetworkPolicy` are gone. The `v0.10.0` composition renders only what the serving pod needs:
 
-* 🧠 **[vLLM](https://github.com/vllm-project/vllm) (`Deployment`)** — the inference engine: _continuous batching_ + _paged attention_ deliver **3-10× higher** throughput than naive serving on the same GPU. Image `vllm/vllm-openai`, `nodeSelector: gpu-l4`. *([more on vLLM in Layer 2](#vllm-production-stack))*
+* 🧠 **[vLLM](https://github.com/vllm-project/vllm) (`Deployment`)** — runs `vllm/vllm-openai` with **read-only image volumes** mounted at `/models/base` (and `/models/loras/<name>` for any LoRA adapters). The pod carries **no Secret**, **no API token**, runs non-root with a read-only root filesystem, drops all capabilities, and forces Hugging Face offline (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`).
+* 🔌 **`Service`** — targets port `8000`.
+* ⚡ **KEDA `ScaledObject`** — two triggers: wake on **`agentgateway_requests_total`**, keep warm and scale out on **`vllm:num_requests_running + vllm:num_requests_waiting`**. *([details in Layer 2](#autoscaling-with-keda))*
+* 🛡️ **One `CiliumNetworkPolicy`** (default-deny) — ingress only from `ai-gateway` proxies and `vmagent`; egress DNS only. Zero internet access from the serving pod.
+* 📊 **`VMServiceScrape` + `VMRule`** — scrapes vLLM metrics into VictoriaMetrics and ships per-model alerts, including `InferenceServiceNotStarting` (fires if a requested pod is still unavailable after 20 minutes). *([observability approach](/post/series/observability/metrics/))*
+* 🚪 **`AgentgatewayModel`** — attaches to `Gateway/ai-gateway` when `gateway.enabled: true` (plus `HTTPRoute` and `AgentgatewayBackend` when `gateway.completions: true`).
 
-* 📦 **Preloading `Job`** — downloads the ~15 GB of HuggingFace weights to the S3 Files PVC. **Idempotent** (1× per `repository@revision` pair): vLLM pods (replicas, redeploys) then mount the volume in seconds.
+One great operational touch: a stopped model stays **`Ready`** in Crossplane (so Flux health checks stay green), while a dedicated **`Serving`** condition reports `Stopped`, `Starting`, or `Available`. Need to pin a model on or off without touching Git?
 
-* 🛡️ **Two `CiliumNetworkPolicy`** (zero-trust): a restrictive policy for the long-lived vLLM pod (outbound DNS + ingress AI Gateway/Iris/vmagent), a more permissive one scoped to the preloading Job (HF, AWS API, EKS Pod Identity Agent). Avoids granting the serving pod the broader permissions only needed during _bootstrap_.
-
-* ⚡ **KEDA `ScaledObject`** — autoscaling triggered **before** load saturates a pod, rather than reacting to a queue forming. *([the math is detailed in Layer 2](#autoscaling-with-keda))*
-
-* 📊 **`VMServiceScrape` + `VMRule`** — vLLM metrics scraped by **VictoriaMetrics** on `/metrics`, SLOs and alerts (cold-start budget, error rate, latency) _shipped_ alongside the model. *([detailed approach in the Observability series](/post/series/observability/metrics/))*
-
-* 🚪 **`AIGatewayRoute`** — declares how the **Envoy AI Gateway** dispatches traffic to this model: `model: xplane-qwen-coder` in an OpenAI request lands on the right pod, with no application logic.
-
-**To switch from one model to another**, you only change two fields (`model.repository` and `model.revision`). Here's the typical PR to move from the current Qwen2.5-Coder-7B to a Qwen3-Coder-30B the day it fits on the hardware:
-
-```diff
-# apps/base/ai/llm/qwen-coder.yaml
-spec:
-  model:
--    repository: Qwen/Qwen2.5-Coder-7B-Instruct
--    revision: c03e6d358207e414f1eca0bb1891e29f1db0e242
-+    repository: Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8
-+    revision: <matching-hash>
-     quantization: fp8
-     contextWindow: 32768
+```bash
+# Pin on / off / back to automatic on the KEDA ScaledObject
+kubectl -n llm annotate scaledobject/<claim> autoscaling.keda.sh/paused-replicas=1
+kubectl -n llm annotate --overwrite scaledobject/<claim> autoscaling.keda.sh/paused-replicas=0
+kubectl -n llm annotate scaledobject/<claim> autoscaling.keda.sh/paused-replicas-
 ```
 
-Four lines change. Flux reconciles, KEDA readjusts triggers, Karpenter provisions the right GPU — the rest of the wiring follows.
+**Swapping models** is now a one-line digest change in `spec.model.image` (plus parser flags if the model family changes):
 
-{{% notice tip "KCL: version, test, validate a composition" %}}
-The composition isn't written as YAML patches (unreadable, untestable) but in [**KCL**](https://kcl-lang.io/) via the [function-kcl](https://github.com/crossplane-contrib/function-kcl) — a **typed** configuration language with **native assertions**. Three direct consequences:
+```diff
+# apps/base/ai/llm/example.yaml
+spec:
+  model:
+-    image: registry.example/xplane-models/old-model@sha256:1111...
++    image: registry.example/xplane-models/gemma-4-26b@sha256:2222...
+     contextWindow: 32768
+     maxNumSeqs: 8
+```
 
-* **Unit tests** — a [`main_test.k`](https://github.com/Smana/crossplane-configuration/blob/main/apis/inferenceservice/kcl/main_test.k) file validates each behavior (`kcl test` runs in CI on every PR).
-* **Versioned OCI packaging** — the composition is published as a Crossplane Configuration package (`ghcr.io/smana/crossplane-configuration-aws:v0.4.1`) from the dedicated [crossplane-configuration](https://github.com/Smana/crossplane-configuration) repository, referenced by immutable tag.
-* **Claim schema validated at the API server** — `kubectl apply` rejects inconsistent claims (e.g. `minReplicas > maxReplicas`) **before** the composition is even triggered.
+{{% notice tip "KCL v0.10.0: tests that caught real bugs" %}}
+The composition is written in [**KCL**](https://kcl-lang.io/) via [function-kcl](https://github.com/crossplane-contrib/function-kcl), unit-tested in CI (`kcl test`), and guarded by **7 CEL validation rules** at the API server (such as `minReplicas <= maxReplicas`, mandatory `@sha256:` digests, canary weights summing to ≤ 99, and blocking unsafe vLLM flags like `--trust-remote-code`).
 
-Versions, tests, schema — not just "YAML we copy-paste".
+Our December review actually uncovered two nasty bugs in the old composition: **`0 or 1` evaluates to `1` in KCL** (silently turning `minReplicas: 0` into `1`), and `function-kcl` v0.13.3 dropped a space before `--revision`, breaking downloads. Both are fixed in `v0.10.0` with regression tests.
 {{% /notice %}}
 
 ---
 
 ## :brain: Layer 1 — Models and their storage
 
-Now let's walk the three layers of the diagram, starting at the base. Two structural decisions here: **what hardware is financially accessible** (and therefore which models can fit), and **how their weights are stored and loaded on demand**.
+Two decisions shape the foundation: **which open-weight models are actually worth running on affordable GPUs in late 2026**, and **how to deliver their weights without a CSI driver or runtime internet access**.
 
-### The ecosystem in May 2026
+### The ecosystem: May to December 2026
 
-Over the last few months, open-weight model quality has progressed **dramatically**. On **SWE-bench Verified**[^swebench], the top two open-weight models are now **DeepSeek V4 Pro (Max)** (80.6%) and **Kimi K2.6** (80.2%) — they hold their own against the proprietary leaders (Claude Opus 4.7 at 87.6%, GPT-5.5 at 88.7%). On the lighter side, **Qwen2.5-Coder** and **Qwen3-Coder** (Alibaba) remain references for code generation.
+In **May 2026**, **DeepSeek V4 Pro (Max)** (80.6%) and **Kimi K2.6** (80.2%) led open-weight scores on **SWE-bench Verified**[^swebench], chasing Claude Opus 4.7 (87.6%) and GPT-5.5 (88.7%). Running those 1T+ parameter giants still required 8–16× H100 ($40k–$80k/month 24/7, or >$15k/month spot/reserved), so a personal L4 24GB setup was stuck with 7-8B models (`Qwen2.5-Coder-7B`, `Qwen3-8B`).
 
-[^swebench]: Verified is now considered partially contaminated: OpenAI has [stopped reporting on it](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/) in favor of [SWE-bench Pro](https://labs.scale.com/leaderboard/swe_bench_pro_public), where Kimi K2.6 leads the open-weight pack at 58.6%.
+[^swebench]: Verified is now widely treated as partially contaminated: OpenAI [stopped reporting it](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/) in favor of [SWE-bench Pro](https://labs.scale.com/leaderboard/swe_bench_pro_public), where Kimi K2.6 led open-weight models at 58.6% in May 2026.
 
-But between "being able to download the model from HuggingFace" and "running it on **financially accessible** GPUs", there's a world of difference. The best open-weight coding models demand **multi-H100** or **multi-H200** configurations, and even mid-tier models like **Qwen3-Coder-30B-A3B-FP8** require at minimum an **L40S 48GB**.
+By **December 2026**, **quantized MoE models (NVFP4 / AWQ 4-bit)** changed what fits inside a single 24 GB L4:
 
-The limiting factor here isn't the technical solution but **cost**. For this demo, I capped myself at modest models.
+* **Default L4 Spot target**: [`RedHatAI/gemma-4-26B-A4B-it-NVFP4`](https://huggingface.co/RedHatAI/gemma-4-26B-A4B-it-NVFP4) (Gemma 4 26B-A4B NVFP4) — a night-and-day step up from May's 7-8B models on coding and tool calling.
+* **Other L4 candidates tested**: [`meta-models/Muse-Glimmer-1.5-30B-NVFP4`](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) and [`cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit`](https://huggingface.co/cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit).
+* **Optional H100 session**: [`mistralai/NemoChonk-Nano-95B-A7B-Preview`](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) (Mistral 5 Nano, 95B total / 7B active) on a single H100 for one-off evaluations.
 
-{{% notice info "What would a DeepSeek V4 Pro or Kimi K2.6 cost?" %}}
-For an order of magnitude: running a **DeepSeek V4 Pro** (1.6T params, ~49B active in MoE) or a **Kimi K2.6** (~1T total, ~32B active) in FP8 typically demands **8 to 16× H100 80GB**. Running 24/7 on AWS, the monthly bill lands somewhere between **$40,000 and $80,000**. Even on spot or _reserved_ for a year, you stay comfortably above **$15,000/month**.
+#### `model-lab`: quick 2-hour trials outside the platform
 
-Personally, that's obviously out of reach. The demo stays on L4 24GB and picks models that fit.
-{{% /notice %}}
+Rather than pushing GitOps PRs just to audition a new release, [`scripts/ops/k8s/model-lab/lab.sh`](https://github.com/Smana/ai-native-ref/blob/main/scripts/ops/k8s/model-lab/lab.sh) spins up a throwaway `Job` in a `model-lab` namespace (PSS `restricted`, `activeDeadlineSeconds: 7200`, no gateway, no API key). After two hours it terminates and Karpenter reclaims the GPU:
 
-### Weight storage: S3 Files
+```bash
+# Launch a 2-hour trial (gemma | muse | devstral | nano) and port-forward
+./scripts/ops/k8s/model-lab/lab.sh start gemma
+kubectl -n model-lab port-forward job/gemma 8000:8000
+# Stop it early when done
+./scripts/ops/k8s/model-lab/lab.sh stop gemma
+```
 
-Loading ~15GB of weights from HuggingFace at every pod cold-start is slow and expensive (egress bandwidth). The chosen solution: [**Amazon S3 Files**](https://aws.amazon.com/blogs/aws/launching-s3-files-making-s3-buckets-accessible-as-file-systems/), a **brand-new** AWS feature (GA in **April 2026**) exposing an S3 bucket as a **POSIX-compliant NFS filesystem**, mountable as a shared Kubernetes volume across pods.
+### Weight storage: signed OCI `ImageVolume` artifacts
 
-The benefits in our case:
+**Amazon S3 Files** is retired. As of December 2026, **CI is the only place that ever talks to Hugging Face**:
 
-* **Shorter cold-start** — a preloading Job downloads the weights from HuggingFace only once, on first deployment; each vLLM pod then mounts the volume directly, starting up in seconds
-* **Native multi-attach** — multiple pods (replicas, distinct models) share the same bucket without special configuration, unlike an EBS PVC
-* **Smart caching** — automatic prefetching, ~1ms latency on the _active set_ (frequently read weights stay on EFS under the hood)
-* **EFS pricing** on active data only, and **S3 standard pricing** (~$0.023/GB/month) on long-term storage — way cheaper than a fixed-size provisioned EBS PVC
-* **Full POSIX** — vLLM reads weights as if from a local disk, no adaptation
+```text
+models/<name>.yaml (repo, 40-char commit, licence, SHA-256 per file)
+        │
+        ▼
+.github/workflows/model-weights.yaml (GitHub OIDC → AWS & GCP)
+  1. scripts/models/weights_image.py streams each file as an uncompressed
+     tar layer straight into ECR (zero local disk usage)
+  2. oras cp copies the exact same digest to Artifact Registry
+  3. cosign sign (keyless) + cosign verify in both registries
+        │
+        ▼
+kubelet mounts the read-only ImageVolume at /models/base (NVMe RAID0)
+```
 
-{{% notice note "The initial fill is still slow" %}}
-S3 Files isn't magic on the initial _bootstrap_: the preloading Job has to download the ~15GB of weights from HuggingFace **a first time** into S3. This step is bound by the instance's network bandwidth (~10 Gbps on `g6.xlarge`) and typically takes several tens of seconds. The upfront cost amortizes from there: every **subsequent** start (replicas, redeploys, other models sharing the bucket) mounts the volume in seconds.
+What this buys us:
+
+* **Durable registries owned by OpenTofu** — in `cloud-native-ref` (`opentofu/aws/model-registry`), private ECR prefix `xplane-models/` in `eu-west-3` (keeps the last 5 images per model) and Artifact Registry `xplane-models` in `europe-west4`. Registries outlive cluster rebuilds.
+* **Auditable Git catalogue** — each `models/<name>.yaml` pins every file with its SHA-256 hash. [`weights_image.py`](https://github.com/Smana/ai-native-ref/blob/main/scripts/models/weights_image.py) enforces a **strict allow-list** (`.safetensors`, `.json`, `.jinja`, tokenizers, `license*`/`notice*`) and rejects `.py`, `.bin`, `.pt`, and `.pkl` — no executable model code or pickle can reach the pod.
+* **Zero-disk streaming** — a single shard can exceed the 14 GB disk on standard GitHub Actions runners (the default model includes a 16.4 GB file). Each layer is streamed **directly into the registry via `oras blob push`**, with fixed timestamps and ownership for a **reproducible digest**.
+* **Same digest on both clouds, keyless signed** — `oras cp` mirrors to Artifact Registry preserving the digest, then `cosign` signs and verifies **in each registry** (cosign v2 and v3 store signatures differently, so a copy can drop them).
+* **No HF egress, no CSI driver** — serving pods need no Hugging Face token, no extra IAM identity, and no RWX PVC.
+
+> **Admission status**: a fail-closed Kyverno `ImageValidatingPolicy` enforcing registry prefix and keyless workflow signature on namespace `llm` is ready, but gated on upgrading from Kyverno 1.20.0 (which cannot read `ImageVolume` fields) to **Kyverno 1.20.1**. Until then, the `@sha256:` digest in each claim pins the content.
+
+{{% notice warning "Why we retired Amazon S3 Files (NFS / EFS CSI)" %}}
+On paper, S3 Files (GA April 2026) looked like a clean fit. In practice, running it on Kubernetes surfaced four painful failure modes:
+
+1. **`hf download` fcntl deadlocks** — `huggingface_hub` grabs a `.gitignore.lock` that hangs on NFS (`echo hi` returns instantly while `ls /models` blocks forever). The workaround required `--max-workers 1` plus a marker file.
+2. **Access Point `root_directory` required** — without a dedicated sub-tree, `/` stays owned by `root:root` (`0755`) and kubelet fails `subPath mkdir` for UID `1001`. Changing `root_directory` replaces the `fsap-*` resource, forcing every PV/PVC consumer to be recreated (`volumeHandle` is immutable).
+3. **`efs-csi-node` OOMKills disguised as permission errors** — with undersized default limits (often 256 Mi), the node plugin OOMs under concurrent mounts. The kernel mount stays alive, but every *new* mount fails with a misleading `mount.nfs4: access denied`.
+4. **Orphan access points invisible to OpenTofu** — S3 Files blocks `tofu destroy` while any out-of-state AP remains attached, requiring manual cleanup through the CloudControl API.
+
+Moving to OCI `ImageVolume` wiped out this entire class of operational bugs.
 {{% /notice %}}
 
 ---
 
-## :gear: Layer 2 — The inference layer: vLLM on GPU
+## :gear: Layer 2 — Inference: vLLM with true scale-to-zero
 
-Once the model landscape is laid out and the weights are accessible via S3 Files, we still need to **serve them efficiently** — a choice that directly affects latency, throughput, and cost.
+With weights delivered read-only from a private registry, the inference layer focuses on two things: **staying current** and **paying for GPUs only when someone actually sends a request**.
 
-### vLLM Production Stack
+### Hardened, up-to-date vLLM
 
-[**vLLM**](https://github.com/vllm-project/vllm) is an **open-source inference engine** specialized in serving LLMs on GPU, and has become a de-facto standard. It's the component that actually runs the models in this stack, deployed via its [Production Stack Helm chart](https://github.com/vllm-project/production-stack). The features that matter here:
-
-* Native **OpenAI-compatible API** — all clients (OpenWebUI, Continue, OpenCode…) talk to vLLM without adaptation.
-* **Mature fp8 support** at the hardware level on L4 / L40S / H100 / H200 — halves VRAM usage.
-* **Hermes parser for function-calling** — required to make the `tools[]` of agentic clients work.
-* **Continuous batching** + **paged attention** — the duo that supercharges GPU throughput: typically **3-10× more** than naive serving like HuggingFace Transformers or Ollama default[^vllm-bench].
+[**vLLM**](https://github.com/vllm-project/vllm) remains our engine (OpenAI-compatible API, _continuous batching_, _paged attention_, _prefix caching_, tool-call and reasoning parsers). Upgrading to **`vllm/vllm-openai:v0.35.0`** drops matching published advisories from **73** (`v0.25.0`) down to **4**.
 
 {{% notice info "_Continuous batching_ and _paged attention_, in two sentences" %}}
-**Continuous batching**: a naive serving stack waits for a complete batch of requests before processing it (static batching). vLLM instead **inserts each new request into the in-flight GPU batch** — the GPU never sleeps between requests.
+**Continuous batching**: instead of waiting for a full batch, vLLM slots each arriving request into the running GPU batch — the GPU stays busy between requests.
 
-**Paged attention**: a naive serving stack reserves the _KV cache_ (the memory accumulated per generated token, which dominates VRAM) as one contiguous block sized for the max length — a worst-case `malloc`, wasted on short requests. vLLM **pages it just like an OS pages its virtual memory**: fixed-size pages allocated on demand, with sequences of very different lengths cohabiting on the same GPU without fragmentation.
+**Paged attention**: instead of reserving one contiguous worst-case block per request for the _KV cache_, vLLM pages it on demand like virtual memory — short and long prompts share VRAM without fragmentation.
 {{% /notice %}}
 
-[^vllm-bench]: Multipliers documented in the original paper [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180) (Kwon et al., SOSP 2023): vLLM reaches **2-4×** the throughput of FasterTransformer and **14-24×** that of a HuggingFace Transformers baseline. The actual range depends on the workload and chosen baseline.
+`v0.10.0` also fixes a subtle bug in `cache.kvOffload`: it previously mapped to `--cpu-offload-gb` (which offloads **model weights** to host RAM, not KV cache). It now passes `--kv-offloading-size` to spill evicted KV cache to host memory.
 
-Concretely, each model is served by a vLLM Pod with this kind of config (generated by the Crossplane composition):
-
-```yaml
-servingEngineSpec:
-  modelSpec:
-  - name: "xplane-qwen-coder"
-    repository: "vllm/vllm-openai"
-    modelURL: "Qwen/Qwen2.5-Coder-7B-Instruct"
-    requestGPU: 1
-    vllmConfig:
-      enablePrefixCaching: true
-      enableChunkedPrefill: true
-      maxModelLen: 32768
-      dtype: "fp8"
-      maxNumSeqs: 32
-      extraArgs: ["--tool-call-parser", "hermes"]
-```
-
-{{% notice info "What is quantization (fp8)?" %}}
-A language model stores its **weights** as decimal numbers. In native precision (**FP16** / **BF16**), each weight takes **16 bits** (2 bytes) — precise, but VRAM-hungry.
-
-**Quantization** consists in representing those same weights on **fewer bits**. We round the values with reduced numerical precision, which **divides memory** usage and **speeds up computation**. The trade-off: the model's outputs (probabilities over tokens) **drift slightly** from those of the unquantized model.
-
-**FP8** halves VRAM and is supported natively (at the hardware level) by recent GPUs: **L4, L40S, H100, H200** — hence its widespread adoption for inference.
-{{% /notice %}}
-
-One flag in the YAML above deserves an extra word: **`enablePrefixCaching: true`**, crucial for **FIM** (_Fill-In-the-Middle_, the autocomplete in the IDE). During an autocomplete session, every request the IDE sends contains the same **prefix** (the code around the cursor); only the last few characters change as the developer types. With _prefix caching_, vLLM **reuses** the KV cache already computed for that shared prefix from one request to the next, instead of recomputing everything — that's what keeps p95 latency under 200 ms during intensive tab-completion.
+On the **quantization** side, **FP8** (halving VRAM on L4/L40S/H100) is joined by **NVFP4 / AWQ 4-bit**, making a 26B-A4B MoE like Gemma 4 fit with generous context on a single L4 24GB. **`enablePrefixCaching: true`** remains essential so repeated prompt prefixes (IDE autocomplete, agentic loops) hit cache instead of recomputing.
 
 ### Autoscaling with KEDA
 
-The standard Kubernetes HPA is limited to CPU/memory — signals that don't reflect the **actual** load of a vLLM pod (the limiting factor is VRAM and the engine's internal _batch_, not host CPU). [**KEDA**](https://keda.sh) solves this by allowing scaling on **any external signal**: Prometheus, queue, business event, etc.
+In May 2026, we kept `minReplicas: 1` because a `ScaledObject` driven only by vLLM metrics deadlocks at zero: no pod means no `vllm:*` series, so nothing can wake it. Four always-warm models quietly burned four L4 GPUs 24/7.
 
-#### Scaling on meaningful indicators
+#### Waking on `agentgateway_requests_total`, with no hosted fallback
 
-For each model, the KEDA `ScaledObject` relies on two Prometheus metrics exposed **by vLLM**:
+In December 2026 ([ADR-0067](https://airef.ogenki.io/docs/decisions/0067-scale-to-zero-on-gateway-metric-without-fallback/)), `scaling.minReplicas` defaults to **`0`** and `scaling.idleSeconds` to **`1800`** (30 minutes). Each claim's `ScaledObject` pairs two triggers:
 
-* `vllm:num_requests_running` — how many requests vLLM is processing in parallel, divided by the configured batch size (`maxNumSeqs`) to measure internal batch saturation.
-* `vllm:gpu_cache_usage_perc` — pressure on the GPU KV cache, which climbs fast with long contexts.
+1. **Wake trigger** — requests in the last 2 minutes on **`agentgateway_requests_total`**, matched by the model's `backend` label. **Important detail**: `agentgateway_gen_ai_server_request_duration` collapses failed requests to `_OTHER`, so it cannot tell KEDA which model to wake. `agentgateway_requests_total` preserves the real `backend` label even on failure.
+2. **Busy trigger** — **`vllm:num_requests_running + vllm:num_requests_waiting`**, keeping the pod up during long generations and scaling out when `maxReplicas > 1`.
 
-```yaml
-# Snippet from the Crossplane composition
-triggers:
-  - type: prometheus
-    metadata:
-      query: max(vllm:num_requests_running{model_name="xplane-qwen-coder"}) / scalar(vector(32))
-      threshold: "0.7"   # 70% of the batch (maxNumSeqs) occupied
-  - type: prometheus
-    metadata:
-      query: max(vllm:gpu_cache_usage_perc{model_name="xplane-qwen-coder"})
-      threshold: "0.6"   # 60% of the GPU KV cache
+**What happens while the model is stopped?** `ai-gateway` returns **HTTP `503` immediately** — no internal retry and **no silent hosted fallback**. Sending a prompt meant for a self-hosted model to a third-party API would quietly break the trust boundary and hide real GPU demand. `GET /v1/models` still lists stopped models because they can be woken. Before an interactive session, [`scripts/ops/wake-model.sh`](https://github.com/Smana/ai-native-ref/blob/main/scripts/ops/wake-model.sh) sends a tiny ping and waits for HTTP `200`:
+
+```bash
+# Wake a stopped model (default timeout: 1200s)
+MODEL_KEY="$OPENAI_API_KEY" ./scripts/ops/wake-model.sh \
+  https://llm.priv.aws.ogenki.io/v1 xplane-gemma-4-26b
 ```
 
-The goal is to **anticipate**: these indicators rise *before* a queue forms on the user side, which lets KEDA add a replica early enough to absorb the surge **without degrading the latency of in-flight requests**. That's the key difference between an autoscaler that *reacts* (queue grows, latency explodes) and one that *anticipates*.
+{{% notice note "Known trade-offs of metric-based wake" %}}
+* Creating a claim briefly starts one pod before KEDA scales it down to zero.
+* A burst of ≥ 10 first requests inside a single 30 s scrape on a brand-new gateway can miss the `increase()` check; the next request wakes it.
+* If the metrics store loses its history, a model with fewer than 10 recorded requests may wake once.
+{{% /notice %}}
 
-#### Karpenter takes over on the node side
+#### Karpenter: Bottlerocket 1.37 and a 1-GPU cap
 
-KEDA scales **vLLM replicas**, but those replicas need an available GPU to be scheduled. [**Karpenter**](https://karpenter.sh/) handles the layer below: when a pod can't find a free GPU node, Karpenter automatically provisions a GPU-capable instance (~60s cycle); and as soon as a node no longer hosts any GPU pod, it gets decommissioned.
+Below KEDA, [**Karpenter**](https://karpenter.sh/) manages the `gpu-l4` NodePool (`infrastructure/base/karpenter-nodepools-gpu/`):
+
+* **Bottlerocket `aws-k8s-1.37-nvidia` AMI** — aligned with EKS 1.37 (previously stuck on 1.35), encrypted `8Gi` gp3 root volume, and container storage on **RAID0 NVMe** instance store (fast ephemeral disk, no extra EBS cost).
+* **Single-GPU `g6` instances only** (`instance-gpu-count: ["1"]`) — excludes multi-GPU SKUs (`g6.12xlarge`, `g6.48xlarge`), **Spot-first** with `on-demand` fallback (alerted if it stays on-demand).
+* **Strict cap**: `nvidia.com/gpu: "1"`.
+* **`consolidationPolicy: WhenEmpty`** (`consolidateAfter: 30s`) — never evicts a node while a pod is running, and reclaims it 30 s after vLLM scales back to zero.
+
+{{% notice info "How long does a real L4 cold start take?" %}}
+During today's **`model-lab`** run, we measured the **Hugging Face → NVMe** path (not the signed `ImageVolume` path, which skips HF egress) on a Spot `g6.xlarge` running **Gemma 4 26B-A4B NVFP4**:
+
+* **~8m27s** end to end starting from zero GPU nodes
+* Breakdown: **82 s** download, **40 s** VRAM load, **49 s** compile
+* **~55 tok/s** generation at **$0.14/h** on Spot
+
+That cold-start cost is exactly why `idleSeconds: 1800` keeps the node alive between short breaks and why `wake-model.sh` exists for starting a session.
+{{% /notice %}}
 
 ---
 
-## :twisted_rightwards_arrows: Layer 3 — The access layer: Gateway + routing
+## :twisted_rightwards_arrows: Layer 3 — Access: consolidating on `agentgateway`
 
-What's left is the **front door**: how a request makes its way to the right vLLM pod, and who's allowed to send one.
+In May 2026, we ran **two separate gateway stacks**: **Envoy AI Gateway + Agent Router + vLLM Semantic Router (Iris) + Valkey** for `ai-gateway`, and **`agentgateway`** for Maku (`agent-gateway`). In December 2026 ([ADR-0066](https://airef.ogenki.io/docs/decisions/0066-one-gateway-technology-for-serving-and-agents/)), **everything consolidated onto `agentgateway`** — with strict runtime isolation between the two gateways.
 
-### Envoy AI Gateway: the front door
+### Why we retired Envoy AI Gateway and Iris
 
-[**Envoy AI Gateway**](https://github.com/envoyproxy/ai-gateway) is an open-source project built on top of Envoy Gateway, dedicated to managing traffic toward Generative AI services. It acts here as the **single entry point** to the platform. Its main features:
+Four concrete findings from our December review settled it:
 
-* **OpenAI API compatibility** — clients hit a single endpoint (`https://llm.priv.cloud.ogenki.io/v1/...`) without knowing about individual vLLM pods.
-* **Per-model routing** — the Gateway extracts the `model` field from the OpenAI request body (or from an `x-ai-eg-model` header) and dispatches to the right Kubernetes `AIServiceBackend` (details in the next sub-section).
-* **Bearer-token authentication** — an Envoy Gateway `SecurityPolicy` checks each request against a list of known tokens.
-* **Per-token cost tracking** — `llmRequestCosts` extracts input/output/total tokens from responses, a useful basis for _rate limiting_ per tenant or per model (wired up but not enabled here).
-* **Multi-provider** — although the stack is 100% self-hosted today, we could tomorrow point a client at OpenAI / Anthropic / Bedrock through the same Gateway, with no client-side code change.
+1. **Double patching surface** — **16 published advisories** by version range across Envoy Gateway `1.9.2` (10) and Agent Router `1.2.0` (6). Maintaining two controllers and two CRD trains wasn't worth it.
+2. **A single point of failure in front of *all* traffic** — the single Semantic Router (Iris) pod sat in front of every `ai-gateway` request (hosted models included), with **no failure bypass**.
+3. **Unauthenticated prompts reaching the classifier** — `EnvoyPatchPolicy` inserted the Iris `ext_proc` filter at index `0`, **before** API-key authentication. Despite what our earlier docs claimed, unauthenticated prompts could hit the router pod.
+4. **Unneeded complexity** — running an mmBERT classifier on CPU in front of **1 self-hosted model + 1 hosted model** solved a problem we didn't have.
 
-### Two complementary routing modes
+### Shared controller, strictly isolated gateways
 
-A single model doesn't do everything: **coder for code**, **reasoner for math**, **guard for safety**. The front door combines **two complementary mechanisms**, each used as needed:
+Only the controller and CRDs are shared in **`agentgateway-system`**. `ai-gateway` (`infrastructure/base/ai-gateway/`) and Maku's `agent-gateway` share **zero Secrets, zero policies, zero rate limits, and zero network paths**:
 
-* **Explicit routing** — the client targets a model directly (`model: xplane-qwen-coder`) via the `x-ai-eg-model` header or the request body. **[Envoy AI Gateway](https://github.com/envoyproxy/ai-gateway)** dispatches natively, with negligible latency. That's what Continue (autocomplete) and OpenCode do when they know which model to use.
-* **Semantic routing** — the client asks for the virtual model **`MoM`** (_Mixture of Models_) and **[vLLM Semantic Router (Iris)](https://github.com/vllm-project/semantic-router)** analyzes the prompt to pick the right actual model (coder, reasoner, guard). Detailed in the next sub-section.
+* **Multi-protocol endpoint** — behind the same private Tailscale hostname, `ai-gateway` serves **OpenAI `/v1/chat/completions`**, **`/v1/completions`**, **Anthropic `/v1/messages`**, and **`/v1/responses`** (translating for vLLM).
+* **Strict auth before routing** — `apiKeyAuthentication: { mode: Strict }` rejects missing or invalid keys with `401` before model selection and **strips the `Authorization` header** before calling any backend.
+* **No prompt logging** — `accessLog` and `metrics` record only `client` and `requested_model`. Never prompts, completions, or bodies.
+* **Per-client keys pushed to OpenBao (`PushSecret`)** — one manifest per person or tool under `infrastructure/base/ai-gateway/clients/` (`smana`, `openwebui`, `promptfoo`). An `ExternalSecret` (`refreshPolicy: CreatedOnce` + 48-char `Password` generator) mints the key labeled `ai-gateway.ogenki.io/api-key: "true"`, and a **`PushSecret`** mirrors it into OpenBao under `platform/ai-gateway/clients/` via a role scoped strictly to that prefix. **Revoking access means deleting one file.**
+* **Local hourly token limits (no Valkey)** — `3,000,000` tokens/hour on self-hosted models and `1,000,000` tokens/hour on `tier-frontier`, tracked in memory per proxy replica (2 replicas). That protects against runaway loops; daily hosted spend is tracked by the **`HostedModelSpendHigh`** alert.
 
-With this setup, a client that knows what it wants incurs no extra latency, and a generic client (OpenWebUI) benefits from automatic smart routing.
+```yaml
+# Excerpt from infrastructure/base/ai-gateway/policy.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: clients
+  namespace: ai-gateway
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+  traffic:
+    apiKeyAuthentication:
+      mode: Strict
+      secretSelector:
+        matchLabels:
+          ai-gateway.ogenki.io/api-key: "true"
+    rateLimit:
+      conditional:
+        - condition: llm.requestModel == "tier-frontier"
+          policy:
+            local:
+              - key: apiKey.client
+                tokens: 1000000
+                unit: Hours
+        - policy:
+            local:
+              - key: apiKey.client
+                tokens: 3000000
+                unit: Hours
+```
 
-### Iris and semantic routing
-
-[**Iris (vLLM Semantic Router)**](https://github.com/vllm-project/semantic-router) is the open-source project that implements the **_Mixture of Models_** (`MoM`) logic. Deployed as a **sidecar** next to the AI Gateway, it intercepts requests addressed to the virtual `MoM` model and dynamically picks the real model that will answer.
-
-Under the hood, a compact classifier (~100M parameters, derived from **mmBERT**, served on **CPU** — so no pressure on GPU-pod VRAM) evaluates the prompt against **several criteria**: intent (code, reasoning, multilingual…), the presence of a possible _jailbreak_ attempt, or **personally identifiable information (PII)** detection. Based on the verdict, Iris routes to the appropriate model — or applies a dedicated safety _guardrail_.
-
-**The benefit**: clients hit a single endpoint (`MoM`) and get a per-prompt routing without coding their own selection logic. The _trade-off_: ~250-300 ms of classification, incurred **only** on requests routed to `MoM`. That's acceptable for chat — the overall TTFT stays imperceptible to a human — but a deal-breaker for IDE autocomplete, which has to stay under 200 ms p95: that's precisely why **Continue** hits the coder pod directly via explicit routing.
+> `agentgateway.dev/v1alpha1` is still alpha: CI render gates (`assert-ai-gateway.py` and Maku's counterpart) validate policy invariants on every PR — including requiring `metadata.client` on every API key Secret so rate-limit buckets can't accidentally collapse into one.
 
 ---
 
 ## :computer: The clients
 
-A platform without clients is just plumbing. No need to walk through each config in detail here — the point is to show that we have credible **open-source alternatives to proprietary tools**: web chat, IDE autocomplete, CLI agent.
+The two screencasts below are from the original May 2026 demo, showing the same open-source client workflow — web chat and CLI agent:
 
 <div style="display:flex;gap:16px;flex-wrap:wrap;margin:1.5em 0;align-items:flex-start;">
   <figure style="flex:1 1 0;min-width:280px;margin:0;text-align:center;">
@@ -306,162 +378,126 @@ A platform without clients is just plumbing. No need to walk through each config
       <source src="openwebui-screencast.mp4" type="video/mp4">
       Your browser does not support video playback.
     </video>
-    <figcaption style="font-size:0.9em;color:#666;margin-top:6px;"><em>OpenWebUI — web chat</em></figcaption>
+    <figcaption style="font-size:0.9em;color:#666;margin-top:6px;"><em>OpenWebUI — web chat (May 2026 demo)</em></figcaption>
   </figure>
   <figure style="flex:1 1 0;min-width:280px;margin:0;text-align:center;">
     <video class="screencast-2x" style="width:100%;border-radius:6px;" autoplay muted loop playsinline preload="metadata">
       <source src="opencode-screencast.mp4" type="video/mp4">
       Your browser does not support video playback.
     </video>
-    <figcaption style="font-size:0.9em;color:#666;margin-top:6px;"><em>OpenCode — CLI agent</em></figcaption>
+    <figcaption style="font-size:0.9em;color:#666;margin-top:6px;"><em>OpenCode — CLI agent (May 2026 demo)</em></figcaption>
   </figure>
 </div>
 
 <script>document.querySelectorAll('video.screencast-2x').forEach(v => { v.playbackRate = 2.0; });</script>
 
-### OpenWebUI — the open-source alternative to ChatGPT / Gemini
-
-[**OpenWebUI**](https://openwebui.com/) exposes a standard web chat UI on top of our OpenAI-compatible API. In the models dropdown, you find the platform's pods plus the virtual `MoM` model (Iris then picks the routing by reading the prompt). **Use case**: exploratory chat, quick tests, non-developer access — exactly what you'd do on chat.openai.com or gemini.google.com.
-
-### Continue VSCode — FIM autocomplete in the IDE
-
-[**Continue**](https://continue.dev/) plugs the API into VSCode (or JetBrains). The _killer feature_ here is **FIM** (_Fill-In-the-Middle_): autocomplete under **200ms p95** thanks to the dedicated always-warm coder pod and vLLM's prefix cache. That's the difference between a snappy autocomplete and a frustrating one — the equivalent of a Cursor Tab or a Copilot, but on our own infra.
-
-### OpenCode — the open-source alternative to Claude Code
-
-I just discovered [**OpenCode**](https://opencode.ai/) — the CLI agent that comes closest to the **Claude Code** experience, and therefore the only serious candidate to consider for a migration the day it becomes necessary. It ships an explicit _compatibility shim_ — `AGENTS.md` ↔ `CLAUDE.md`, **skills**, **MCPs**, sub-agents, slash commands — so that **the entire workflow built around Claude Code carries over directly**. That's what sets it apart from Aider, Crush, or Continue's agent mode.
+* **[OpenWebUI](https://openwebui.com/)** — hardened in December 2026: **closed signup** (`ENABLE_LOGIN_FORM: "false"`, `ENABLE_SIGNUP: "false"`), **new accounts default to `pending`** (`DEFAULT_USER_ROLE: "pending"`), **Zitadel OIDC SSO** only, and its own dedicated `ai-gateway` API key (no longer shared with developers). The virtual `MoM` entry retired alongside Iris; users pick `xplane-gemma-4-26b` or `tier-frontier` directly.
+* **[Continue](https://continue.dev/)** — FIM autocomplete on `/v1/completions` and chat/edits on `/v1/chat/completions`, authenticated with each developer's personal key.
+* **[OpenCode](https://opencode.ai/), Claude Code & Codex CLI** — OpenCode stays my favorite open-source CLI agent (`AGENTS.md` ↔ `CLAUDE.md`, skills, MCPs, sub-agents). Thanks to **`agentgateway`**, `ai-gateway` now speaks `/v1/messages` (Anthropic) and `/v1/responses` (Codex) on the same endpoint too. A small demo harness ([`examples/serving/demo/`](https://github.com/Smana/ai-native-ref/tree/main/examples/serving/demo)) provides reproducible coding tasks for comparing candidates.
 
 ---
 
 ## :bar_chart: Monitoring and continuous evaluation
 
-An LLM platform produces signals **on several axes at once** — serving health, per-tenant token consumption, response quality — and each has its own indicators (TTFT, inter-token latency, prefix cache hit, token usage per operation…) that classic web monitoring doesn't capture. Good news: the **existing observability stack** (VictoriaMetrics, VictoriaLogs, Grafana) absorbs all of this with no new tooling — it was just a matter of wiring up the right sources. And the stake goes **beyond anomaly detection**: understanding *how* the platform is used — who consumes what, on which models, at what cost — is just as important.
+The observability stack itself (VictoriaMetrics, VictoriaLogs, Grafana) didn't need any new components, just updated gateway metrics, GPU cost panels, and alerts tailored to scale-to-zero.
 
-### Platform health — `vLLM` metrics
+### Platform health — `vLLM` metrics and 14-day GPU tracking
 
-[`vLLM` natively exposes](https://docs.vllm.ai/en/stable/usage/metrics/) a full Prometheus endpoint, with each metric carrying a `model_name` label:
+[`vLLM` natively exposes](https://docs.vllm.ai/en/stable/usage/metrics/) a full Prometheus endpoint keyed by `model_name`:
 
-* **Load**: `vllm:num_requests_running`, `vllm:num_requests_waiting`, `vllm:gpu_cache_usage_perc` (KEDA triggers come from here)
-* **Performance**: `vllm:time_to_first_token_seconds`, `vllm:inter_token_latency_seconds`, `vllm:e2e_request_latency_seconds`
-* **Throughput**: `vllm:prompt_tokens`, `vllm:generation_tokens`
-* **Optimizations**: `vllm:prefix_cache_hits` (essential to measure FIM efficiency)
+* **Load**: `vllm:num_requests_running`, `vllm:num_requests_waiting`, `vllm:kv_cache_usage_perc`
+* **Latency**: `vllm:time_to_first_token_seconds`, `vllm:inter_token_latency_seconds`, `vllm:e2e_request_latency_seconds`
+* **Throughput & cache**: `vllm:prompt_tokens_total`, `vllm:generation_tokens_total`, `vllm:prefix_cache_hits_total`
 
-The `LLM Platform` Grafana dashboard (deployed via `Grafana Operator` from `apps/base/ai/llm/grafana-dashboard.yaml`) aggregates all of this per model:
+The `LLM Platform — Self-hosted vLLM Fleet` dashboard (`apps/base/ai/llm/grafana-dashboard.yaml`) now adds three scale-to-zero and cost panels:
 
-{{< img src="grafana-dashboard-llm.png" alt="Grafana dashboard — LLM fleet overview" width="1200" >}}
+* **`Time spent starting (last hour)`** — tracks cold-start time (`spec.replicas > available`)
+* **`GPU hours (14 days)`** — allocated GPU hours over a rolling 14-day window (`kube_node_status_allocatable{resource="nvidia_com_gpu"}`)
+* **`GPU cost (14 days, estimate)`** — estimated spend over the same window
 
-In the screenshot, the stack is idle: 4 active models (one replica each), 0 in-flight requests, KV cache at 0.01% — the "always warm" state with no load.
+{{< img src="grafana-dashboard-llm.png" alt="Grafana dashboard — LLM fleet overview (May 2026)" width="1200" caption="May 2026 screenshot (4 always-warm models at idle). The current dashboard adds start-time tracking and 14-day GPU hours/cost panels." >}}
 
-### Usage and FinOps — AI Gateway metrics
+### Usage, cost, and alerts — `agentgateway_*` metrics
 
-The **`Envoy AI Gateway`** observes traffic **one level up** from vLLM — at the business level. Its metrics follow the [OpenTelemetry Gen AI Semantic Conventions](https://aigateway.envoyproxy.io/docs/capabilities/observability/metrics/) standard: it doesn't count requests, it instruments the **actual business vocabulary of LLMs**:
+One layer up, `LLM Gateway — AI Gateway GenAI Telemetry` (`apps/base/ai/llm/grafana-dashboard-gateway.yaml`) queries **`agentgateway_*`** metrics tagged with `client`, `requested_model`, `gen_ai_request_model`, and `backend`:
 
 | Metric | Measures |
 |---|---|
-| `gen_ai.client.token.usage` | Tokens consumed (input / output / total) |
-| `gen_ai.server.request.duration` | End-to-end per-request latency |
-| `gen_ai.server.time_to_first_token` | TTFT at the gateway level |
-| `gen_ai.server.time_per_output_token` | Inter-token latency |
+| `agentgateway_requests_total` | Request count per model, backend, and status (drives KEDA wake; excludes `503` from error rate) |
+| `agentgateway_gen_ai_client_token_usage_sum` | Tokens by model, token type (`input`/`output`), and `client` |
+| `agentgateway_gen_ai_server_request_duration_bucket` | End-to-end request duration at the gateway |
+| `agentgateway_gen_ai_server_time_to_first_token_bucket` | Gateway p95 TTFT |
+| `agentgateway_gen_ai_server_time_per_output_token_bucket` | Gateway p95 inter-token latency (base vs canary) |
+| `agentgateway_gen_ai_client_cost_usd_total` | Estimated hosted-model spend per client |
 
-Each metric is automatically enriched with `gen_ai.*` labels (model, operation, provider) — you already know *who consumes what* in a single PromQL query. And you can **inject arbitrary HTTP headers as labels** (`x-tenant-id`, `x-team`…): from there, you can answer:
+Five `VMRule` alerts sit alongside our standard SLOs ([covered in observability/alerting](/post/series/observability/alerts/)):
 
-* **Which tenant burns the most tokens** over the last 30 days?
-* **Which team has the highest p95 latency** on the coder?
-* **What's the prompt/generation ratio** per user? (useful for context sizing)
-* **How many chat vs embedding calls** per client?
+* **`HostedModelSpendHigh`** — fires when hosted-model spend through `ai-gateway` crosses **$34 in 24h** (replaces the old Valkey global daily cap).
+* **`LLMGpuNodeOnDemand`** — AWS only: fires if `gpu-l4` runs an **on-demand node for over an hour** (~9× Spot pricing).
+* **`InferenceServiceNotStarting`** — shipped by the composition: fires if a requested pod isn't available after **20 minutes** (essential since a stopped claim stays `Ready`).
+* **`LLMPlatformFleetAbortRateHigh`** — fleet vLLM abort rate > 5% over 10 minutes.
+* **`PromptfooRegression`** — any category below 85% pass rate in the latest Promptfoo run.
 
-> The usual SLOs / alerts (p95 latency, error rate, GPU saturation) stay defined as `VMRule` next to that — nothing LLM-specific, I cover it in the [observability/alerting article](/post/series/observability/alerts/).
+### Qualitative evaluation with `Promptfoo` (on demand)
 
-### Qualitative evaluation with `Promptfoo`
+[**Promptfoo**](https://www.promptfoo.dev/) (`tooling/base/promptfoo/`) now runs a **coding acceptance suite** targeting `xplane-gemma-4-26b` across five categories: **`tool_call`**, **`tool_loop`**, **`structured`**, **`edit`**, and **`long_input`**, pushing `promptfoo_test_pass_rate{category="..."}` to VictoriaMetrics.
 
-Infrastructure metrics tell you whether the platform **works**. They don't tell you whether it **produces good answers** — that's a completely orthogonal dimension, and exactly what [**Promptfoo**](https://www.promptfoo.dev/) brings to the table.
-
-The idea is simple: you declare test cases that look like unit tests — an input prompt + assertions on the expected output. The assertion types cover the whole spectrum:
-
-* **Deterministic**: `equals`, `contains`, `regex`, `is-json` (with schema), `javascript` / `python` — perfect for validating structured output (tool-calling, formatted JSON)
-* **Model-assisted**: `llm-rubric` (an LLM grades the output against a qualitative rubric), `factuality` (adherence to provided facts), `similar` (embeddings + cosine), `g-eval` (chain-of-thought with custom criteria) — the same approach as proprietary evals (HELM, MT-Bench), but declarable in YAML in-house
-
-In the stack, this is packaged as a **nightly CronJob** (`tooling/base/promptfoo/`): the suite lives in a `ConfigMap`, the job runs against the models + the `MoM` routing, and results are **pushed as Prometheus metrics** — so they show up in the same Grafana as the technical metrics.
-
-The concrete benefits:
-
-* **Regression detection** on a model bump or a `vLLM` version bump — a quality score that drops from 80 → 65% overnight is far more telling than a latency graph
-* **Cascade vs direct model comparison**: does the `MoM` routing degrade quality compared to a direct call to the right model?
-* **Stress-testing sequential tool-calling**: how many consecutive tool calls can `Qwen2.5-Coder` chain before crashing?
-
-Continuous eval isn't about reassuring yourself in absolute terms, but about **measuring evolution over time** and avoiding silent regressions — that's what lets me quantify the claims I make in the conclusion.
+One pragmatic adjustment for scale-to-zero: the **`CronJob` ships with `suspend: true`**. A nightly schedule would wake a GPU every night just to grade an idle cluster. Instead, we trigger it **manually** after `wake-model.sh` whenever a model or vLLM version changes.
 
 ---
 
 ## :thought_balloon: Closing thoughts
 
-### What did we manage to achieve?
+### What six months of iteration taught me
 
-We managed to build a **simple way to serve open-weight models** on Kubernetes: a YAML claim triggers all the necessary plumbing, swapping a model is a few-line change, and observability is in place end-to-end.
+In May 2026, I had built a neat showcase… carrying four always-warm GPUs, two gateway stacks, a classifier sitting ahead of authentication, and a brittle NFS layer. Impressive on a slide; heavier than it deserved to be in real life.
 
-But let's be honest about user experience: without access to "serious" models (DeepSeek V4 Pro, Kimi K2.6, Qwen3-Coder-30B…), our tests mostly came down to **checking that we got *any* response** — not to measuring real production-grade quality. With the 7-8B models that fit on an L4, you sometimes feel like you're back in the stone age 😅.
+The December 2026 redesign feels like a real step forward precisely because it **deleted moving parts**: no S3 Files, no EFS CSI, no preload Job, no Envoy AI Gateway, no Iris, no serving-side Valkey, and zero GPU spend when nobody is using it.
 
-The bright side is what's under the hood: **the stack itself is solid and production-ready**.
+### What stays honestly true
 
-### Who this resonates with today
-
-The experience is immediately relevant for **organizations with a real data-sovereignty concern** — healthcare, defense, finance, regulated industries. And with the most advanced open-weight models (DeepSeek V4 Pro, Kimi K2.6, within ten points of Opus on SWE-bench), the quality gap with proprietary models has become marginal. For data that can't leave the premises anyway, the question barely even comes up anymore.
-
-For everyone else — myself first — **the point is to lay the foundations** for the moment the calculus really shifts. That moment depends on two fast-moving factors:
-
-* **Hardware diversification**: Nvidia's hegemony is starting to crack. DeepSeek V4 already runs on Huawei Ascend 950 (with _Day 0 adaptation_ confirmed by Huawei, Cambricon, and Hygon). More vendors → more availability → downward pressure on prices.
-* **Financial accessibility**: open-weight models closing in on the frontier (1T+ params) still demand 8 to 16× H100 — out of reach personally, still steep for many organizations.
-
-### A (deliberately short) geopolitical note
-
-I deliberately kept these considerations out of the main article — and I take the benchmarks at face value, assuming they're unbiased. That said, two observations are worth putting down:
-
-* **Chinese players are betting on open-weight** (DeepSeek, Kimi/Moonshot, Qwen/Alibaba). It's an industrial-strategy bet that may pay off long-term — the more the open-weight ecosystem matures, the more competitive it becomes against closed models.
-* **And their results on SWE-bench** — the coding reference — are **really good**: on SWE-bench Pro, Kimi K2.6 leads the open-weight pack at 58.6%, ~6 points behind Claude Opus 4.7. On Verified, DeepSeek V4 Pro brushes 80%, ~7 points behind Opus. The gap is closing, benchmark after benchmark.
+* **Cold starts are real** — ~8m27s measured on `model-lab` (HF → NVMe path). That's the honest trade-off of strict scale-to-zero with no hosted fallback. You either accept it (`wake-model.sh`, `idleSeconds: 1800`) or pin a model at `1` during working hours.
+* **The frontier gap is narrowing, though economics still win** — Gemma 4 26B-A4B NVFP4 on a $0.14/h Spot L4 makes the demo genuinely pleasant, and Mistral 5 Nano points to what a single H100 can do. Still, at my personal usage volume, Claude remains hard to beat on cost-adjusted quality.
+* **Sovereignty changes the equation** — for regulated environments where prompts cannot leave the cluster, this pattern (signed weights in a private registry, `HF_HUB_OFFLINE=1`, strict auth, zero hosted fallback) is practical right now.
 
 ### What's next?
 
-Let's be clear: today I wouldn't trade my Claude ecosystem. Mainly for **financial** reasons — not out of any particular attachment. At my usage scale, Sonnet and Opus cost me less than replicating equivalent quality through self-hosting.
+The roadmap in [`ai-native-ref`](https://airef.ogenki.io) is straightforward: run the full demo end-to-end on **GKE (`gcp-0`)** after AWS, enable the Kyverno `ImageValidatingPolicy` once **Kyverno 1.20.1** lands, and keep auditioning quantized releases as they arrive. With **`models/<name>.yaml` + one digest in `InferenceService`**, trying the next wave is a few lines — without dragging the rest of the stack with it.
 
-That said, I would have liked to push my use of **OpenCode** further and migrate my Claude setup (skills, MCPs, sub-agents) onto that backend for good — that may be the topic of a future article dedicated to this open-source coding agent.
-
-But I'm keeping the stack alive. The day a Qwen3-Coder-30B-A3B runs cleanly on a quantized L4 — a path documented in the [AI platform roadmap](https://cnref.ogenki.io/docs/platform/ai-platform/roadmap/) — the swap will be a few-line PR. That's the **main point** of this demo: positioning yourself to **move fast when the time comes**, rather than scrambling to (re)build everything the day open-weight catches up to the frontier.
-
-And this catch-up isn't only about models: the open-source serving layer evolves just as fast and regularly brings in capabilities previously reserved for proprietary solutions. For instance, [**vLLM-Omni**](https://github.com/vllm-project/vllm-omni) (first stable late 2025) extends `vLLM` to **omni-modality** (text, image, audio, video, as **inputs and outputs**) with the same OpenAI-compatible API, so it plugs directly into the platform described here.
-
-**The kicker**: this entire stack was designed and built with the help of **Claude Code** 🙃.
+**The kicker**: this December redesign, like the May stack, was designed and built with the help of **Claude Code** 🙃.
 
 ---
 
 ## :bookmark: References
 
-### Repos
-- [`cloud-native-ref`](https://cnref.ogenki.io) — The complete platform documentation · [source on GitHub](https://github.com/Smana/cloud-native-ref)
-- [`crossplane-configuration`](https://github.com/Smana/crossplane-configuration) — The Crossplane compositions (`App`, `SQLInstance`, `InferenceService`…)
-- [Architecture decisions](https://cnref.ogenki.io/docs/decisions/) — ADRs (vLLM Production Stack, S3 Files…)
-- [AI platform roadmap](https://cnref.ogenki.io/docs/platform/ai-platform/roadmap/) — Evolution paths
+### Repos & documentation
+- [`ai-native-ref`](https://airef.ogenki.io) — AI platform documentation · [source on GitHub](https://github.com/Smana/ai-native-ref)
+- [`cloud-native-ref`](https://cnref.ogenki.io) — Host platform (EKS, GKE, OpenTofu, Flux, observability) · [source on GitHub](https://github.com/Smana/cloud-native-ref)
+- [`crossplane-configuration`](https://github.com/Smana/crossplane-configuration) — Crossplane compositions (`InferenceService` `v0.10.0`)
+- [`InferenceService` v0.10.0 reference](https://airef.ogenki.io/docs/reference/inference-service/) — API, CEL validation, conditions, and KEDA pinning
+- [ADR-0066 — One gateway technology for serving and agents](https://airef.ogenki.io/docs/decisions/0066-one-gateway-technology-for-serving-and-agents/)
+- [ADR-0067 — Scale to zero on a gateway metric without hosted fallback](https://airef.ogenki.io/docs/decisions/0067-scale-to-zero-on-gateway-metric-without-fallback/)
+- [`model-weights.yaml`](https://github.com/Smana/ai-native-ref/blob/main/.github/workflows/model-weights.yaml) & [`weights_image.py`](https://github.com/Smana/ai-native-ref/blob/main/scripts/models/weights_image.py)
+- [`model-lab/lab.sh`](https://github.com/Smana/ai-native-ref/blob/main/scripts/ops/k8s/model-lab/lab.sh), [`wake-model.sh`](https://github.com/Smana/ai-native-ref/blob/main/scripts/ops/wake-model.sh) & [`examples/serving/demo/`](https://github.com/Smana/ai-native-ref/tree/main/examples/serving/demo)
 
 ### Technical components
-- [vLLM Production Stack](https://github.com/vllm-project/production-stack) — Production-grade LLM inference
-- [vLLM-Omni](https://github.com/vllm-project/vllm-omni) — Omni-modality serving (text/image/audio/video, in & out)
-- [vLLM Semantic Router (Iris)](https://github.com/vllm-project/semantic-router) — Smart multi-model routing
-- [Envoy AI Gateway](https://github.com/envoyproxy/ai-gateway) — Gateway API for LLMs
-- [Promptfoo](https://www.promptfoo.dev/) — Continuous LLM evaluation
-- [Continue](https://continue.dev/) — VSCode IDE assist extension
-- [OpenCode](https://opencode.ai/) — OSS CLI agent loop
-- [OpenWebUI](https://openwebui.com/) — Web chat for LLM APIs
+- [vLLM](https://github.com/vllm-project/vllm) — LLM inference engine (`v0.35.0`)
+- [agentgateway](https://github.com/agentgateway/agentgateway) — Shared gateway technology for `ai-gateway` and Maku
+- [ORAS](https://oras.land/) & [Sigstore Cosign](https://docs.sigstore.dev/) — OCI packaging and keyless signing
+- [KEDA](https://keda.sh/) & [Karpenter](https://karpenter.sh/) — Scale-to-zero and GPU node provisioning
+- [Promptfoo](https://www.promptfoo.dev/) — On-demand coding evaluation suite
+- [Continue](https://continue.dev/), [OpenCode](https://opencode.ai/) & [OpenWebUI](https://openwebui.com/) — Open-source clients
 
-### Open-weight models referenced
-- [Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct) (Apache 2.0)
-- [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) (Apache 2.0)
-- [Llama-Guard-3-1B](https://huggingface.co/meta-llama/Llama-Guard-3-1B) (Llama 3 license)
-- [DeepSeek V4 / V4-Pro](https://api-docs.deepseek.com/) (official model card, May 2026)
+### Open-weight models referenced (December 2026)
+- [RedHatAI/gemma-4-26B-A4B-it-NVFP4](https://huggingface.co/RedHatAI/gemma-4-26B-A4B-it-NVFP4) — Default L4 Spot target
+- [meta-models/Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4) — L4 candidate
+- [cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit](https://huggingface.co/cyankiwi/Devstral-Small-2-24B-Instruct-2512-AWQ-4bit) — L4 candidate
+- [mistralai/NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) — Mistral 5 Nano (optional H100)
 
-### DeepSeek V4 sources
-- [DeepSeek launches 1.6 trillion parameter V4 on Huawei chips](https://www.tomshardware.com/tech-industry/artificial-intelligence/deepseek-launches-1-6-trillion-parameter-v4-on-huawei-chips-as-us-escalates-ai-theft-accusations) — Tom's Hardware
-- [Three reasons why DeepSeek's new model matters](https://www.technologyreview.com/2026/04/24/1136422/why-deepseeks-v4-matters/) — MIT Technology Review
-- [DeepSeek V4 arrives with near state-of-the-art intelligence at 1/6th the cost of Opus 4.7, GPT-5.5](https://venturebeat.com/technology/deepseek-v4-arrives-with-near-state-of-the-art-intelligence-at-1-6th-the-cost-of-opus-4-7-gpt-5-5) — VentureBeat
-- [Huawei Ascend, Cambricon and Hygon Completed Day 0 Adaptation to DeepSeek-V4](https://www.trendforce.com/news/2026/04/29/news-huawei-ascend-cambricon-and-hygon-completed-day-0-adaptation-to-deepseek-v4/) — TrendForce
+### Historical references (May 2026)
+- [Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct) & [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B)
+- [DeepSeek V4 / V4-Pro](https://api-docs.deepseek.com/) & [vLLM-Omni](https://github.com/vllm-project/vllm-omni)
+- [Amazon S3 Files (retired)](https://aws.amazon.com/blogs/aws/launching-s3-files-making-s3-buckets-accessible-as-file-systems/), [Envoy AI Gateway (retired)](https://github.com/envoyproxy/ai-gateway) & [vLLM Semantic Router / Iris (retired)](https://github.com/vllm-project/semantic-router)
 
 ### Previous articles in the series
 - [Agentic Coding: concepts and hands-on use cases](/post/series/agentic_ai/ai-coding-agent/) — Part 1
