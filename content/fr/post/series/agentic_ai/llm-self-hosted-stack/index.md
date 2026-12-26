@@ -56,9 +56,9 @@ La couche IA vit désormais dans son propre dépôt [**`ai-native-ref`**](https:
 
 ## :world_map: Vue d'ensemble de la stack
 
-Plutôt qu'une longue liste de changements, voici **six mois de simplification en une image** — ce que nous faisions tourner en mai 2026 à gauche, et la plateforme épurée d'aujourd'hui à droite :
+Plutôt qu'une longue liste de changements, voici **six mois de simplification en une image** — ce que nous faisions tourner en mai 2026 en haut, et la plateforme épurée d'aujourd'hui en bas :
 
-{{< img src="architecture-before-after.png" alt="Comparaison avant / après de la stack LLM self-hosted (mai 2026 vs décembre 2026)" width="1400" caption="De mai à décembre 2026 : moins de briques à maintenir, zéro GPU payé au repos, et un chemin de stockage des poids enfin lisible." >}}
+{{< img src="architecture-before-after.png" alt="Comparaison avant / après de la stack LLM self-hosted (mai 2026 vs décembre 2026)" width="960" caption="De mai à décembre 2026 : moins de briques à maintenir, zéro GPU payé au repos, et un chemin de stockage des poids enfin lisible." >}}
 
 | Couche | Avant (mai 2026) | Après (décembre 2026) |
 |---|---|---|
@@ -176,7 +176,7 @@ kubectl -n model-lab port-forward job/gemma 8000:8000
 
 **La CI est le seul endroit qui parle à Hugging Face** :
 
-{{< img src="weight-storage-flow.png" alt="Chemin des poids de modèle : au repos dans ECR / Artifact Registry, au runtime en lecture seule sur NVMe local" width="1200" caption="Cycle de vie des poids : build et signature en CI hors cluster, stockage durable en registre privé, puis montage local en lecture seule." >}}
+{{< img src="weight-storage-flow.png" alt="Chemin des poids de modèle : au repos dans ECR / Artifact Registry, au runtime en lecture seule sur NVMe local" width="960" caption="Cycle de vie des poids : build et signature en CI hors cluster, stockage durable en registre privé, puis montage local en lecture seule." >}}
 
 Ce que ce design apporte concrètement :
 
