@@ -266,7 +266,7 @@ Une fois la policy `live`, le filet reste tendu :
 Soyons honnêtes : sur huit dépôts, **une seule policy est `live`**, celle des liens de la doc. Les trois cas de cet article sont en `shadow` : Maku écrit ce qu'il ferait, et je merge.
 
 * **Dépendances : 0 accord sur 5.** Renovate mergeait avant moi, et un merge sans humain ne prouve pas qu'un humain était d'accord. Il laisse désormais à Maku les versions *patch* et mineures de tout ce qui est déployé.
-* **Alertes et bugs : tout reste à faire**, avec 20 accords à réunir pour chaque policy.
+* **Alertes : 0 accord sur 20. Bugs : 1 sur 20**, celui de la PR ci-dessus. Il montre que le circuit fonctionne, pas encore que la policy mérite ma confiance.
 
 Ce qui me soulage déjà au quotidien, c'est tout ce qui précède le merge : la PR arrive testée, relue, avec la raison de son attente.
 {{% /notice %}}
