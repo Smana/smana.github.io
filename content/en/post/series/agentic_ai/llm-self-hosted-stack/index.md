@@ -18,13 +18,7 @@ This article follows [Agentic Coding: concepts and hands-on use cases](/post/ser
 {{% /notice %}}
 
 {{% notice info "Update — December 2026" %}}
-Six months after the original post, the serving layer was **redesigned from the ground up** across [`ai-native-ref`](https://github.com/Smana/ai-native-ref) (PRs #784–#795) and [`crossplane-configuration`](https://github.com/Smana/crossplane-configuration) `v0.10.0` to be dramatically simpler, safer, and cheaper to keep around:
-
-1. **Model weights** — Amazon S3 Files (NFS / EFS CSI) is gone. Weights now ship as digest-pinned, **cosign-signed OCI `ImageVolume`** artifacts in private ECR / Artifact Registry, built by GitHub Actions (`.github/workflows/model-weights.yaml`, `weights_image.py` + `oras`). Zero runtime Hugging Face egress, zero CSI driver.
-2. **`InferenceService` v0.10.0 + true scale-to-zero** — slim `v1alpha1` API (digest-only `model.image`, no S3/PVC/HF download path). KEDA stops the model after 30 minutes idle and wakes it on `agentgateway_requests_total` with **no hosted fallback** (immediate HTTP `503` while cold, [ADR-0067](https://airef.ogenki.io/docs/decisions/0067-scale-to-zero-on-gateway-metric-without-fallback/)). Karpenter runs Bottlerocket `aws-k8s-1.37-nvidia` (`WhenEmpty`, 1-GPU cap), and a throwaway `model-lab/lab.sh` script handles 2-hour one-off trials.
-3. **Gateway consolidation ([ADR-0066](https://airef.ogenki.io/docs/decisions/0066-one-gateway-technology-for-serving-and-agents/))** — Envoy AI Gateway, vLLM Semantic Router (Iris), the global rate-limit server, and its Valkey are retired in favor of the shared **`agentgateway`** controller (`agentgateway-system`). `ai-gateway` stays strictly isolated from Maku's `agent-gateway`: per-client keys pushed to OpenBao via `PushSecret`, separate local limits, separate network policies, and no classifier in the hot path.
-
-The sections below reflect this December 2026 architecture; the original May 2026 captures are kept and captioned for context.
+Six months after the original post, we **stripped the serving stack down to what actually earns its keep**: no more always-on GPUs, no brittle network filesystem, and no duplicate gateway stack. It now runs on **signed OCI weight images**, **true scale-to-zero on Spot GPUs**, and **one shared gateway controller** isolated from Maku.
 {{% /notice %}}
 
 I now use agentic coding daily, like many of us. I'm happy with my Claude Code setup overall, but I keep a close eye on the **open-weight ecosystem**[^open-weight], which keeps moving fast: Qwen, Gemma, Mistral, GLM, DeepSeek — and the fierce race between labs.
@@ -46,7 +40,7 @@ This article aims to **lay down lean, realistic foundations** you can keep alive
 * Understand the **building blocks of a lean self-hosted LLM stack** on Kubernetes
 * Walk through the December 2026 choices: **signed OCI `ImageVolume` weights**, **`InferenceService` v0.10.0**, **KEDA scale-to-zero with no fallback**, and a single gateway stack on **`agentgateway`**
 * See how clients connect: **OpenWebUI**, **Continue VSCode**, **OpenCode CLI** (plus Claude Code and Codex CLI)
-* Honestly look at what we simplified, what broke along the way (looking at you, S3 Files and Iris…), and what it really costs
+* Honestly look at what we simplified, what broke along the way (looking at you, Iris…), and what it really costs
 
 {{% notice tip "The reference repos" %}}
 The AI layer now lives in its own repository, [**`ai-native-ref`**](https://airef.ogenki.io) ([source on GitHub](https://github.com/Smana/ai-native-ref)), deployed via GitOps onto [**`cloud-native-ref`**](https://cnref.ogenki.io) ([source on GitHub](https://github.com/Smana/cloud-native-ref)) — running on both AWS EKS and GCP GKE:
@@ -62,50 +56,21 @@ The AI layer now lives in its own repository, [**`ai-native-ref`**](https://aire
 
 ## :world_map: Stack overview
 
-Here is the **December 2026** architecture, stripped down to what earns its keep:
+Instead of a long changelog, here is **six months of simplification in one picture** — May 2026 on the left, the leaner stack we run today on the right:
 
-```text
-  Hugging Face (pinned commit)
-            │
-            ▼
-  GitHub Actions (model-weights.yaml)
-  weights_image.py + oras + cosign
-            │
-            ▼  (single digest, keyless signed)
-  ECR / Artifact Registry (xplane-models)
-            │
-            │ read-only ImageVolume (NVMe RAID0)
-            ▼
-  ┌──────────────────────────────────────────────────────────┐
-  │ EKS / GKE cluster (private Tailscale access)             │
-  │                                                          │
-  │  OpenCode / OpenWebUI / promptfoo                        │
-  │    (1 API key per client, generated → OpenBao)           │
-  │         │                                                │
-  │         ▼                                                │
-  │  ai-gateway (agentgateway, isolated from Maku)           │
-  │    ├─ strict auth before routing (strips Authorization)  │
-  │    ├─ /v1/chat/completions, /v1/completions              │
-  │    ├─ /v1/messages, /v1/responses                        │
-  │    └─ agentgateway_requests_total ──► KEDA ScaledObject  │
-  │         │                              │                 │
-  │         │ (immediate 503 when stopped, │ wake + stop     │
-  │         │  no hosted fallback)         │ after 30m idle  │
-  │         ▼                              ▼                 │
-  │  vLLM Deployment (0 or 1 pod on gpu-l4 Spot, 1 GPU cap)  │
-  │    └─ Karpenter Bottlerocket 1.37 (WhenEmpty)            │
-  └──────────────────────────────────────────────────────────┘
-```
+{{< img src="architecture-before-after.png" alt="Before and after comparison of the self-hosted LLM stack (May 2026 vs December 2026)" width="1400" caption="May to December 2026: fewer moving parts to patch, zero idle GPU spend, and a weight storage path you can actually trace at a glance." >}}
+
+| Layer | Before (May 2026) | After (December 2026) |
+|---|---|---|
+| **Weight storage** | S3 Files (NFS / PVC), runtime Hugging Face downloads | Signed OCI images in a private registry (ECR / GAR), mounted read-only on local NVMe via `ImageVolume` |
+| **Inference & scaling** | 4 always-warm 7-8B models (`minReplicas: 1`) | 1 **Gemma 4 26B-A4B** model scaling to zero on a Spot L4 (stops after 30 min, wakes on gateway traffic) |
+| **Access / gateway** | Envoy AI Gateway + Iris + Valkey **and** a separate `agentgateway` | One shared **`agentgateway`** controller, two strictly isolated gateways, keys in OpenBao |
 
 The stack still breaks into **three layers**, from the foundation up to the front door:
 
 1. **Storage** — model weights packaged as **signed OCI images** (`ImageVolume`), mounted read-only on local NVMe.
 2. **Inference** — one **vLLM** pod scaling to zero on a spot L4 GPU (`0` or `1` replica), driven by KEDA and Karpenter.
 3. **Access** — **`ai-gateway`** running on **`agentgateway`**, sharing only the controller with Maku while staying completely isolated at runtime.
-
-For comparison, here is the original **May 2026** diagram (before the redesign — S3 Files, Envoy AI Gateway, and Semantic Router Iris):
-
-{{< img src="architecture-vllm.png" width="1200" caption="Original May 2026 architecture (archived): S3 Files, 4 always-warm models, Envoy AI Gateway, and vLLM Semantic Router (Iris). Replaced in December 2026 by the layout above." >}}
 
 ---
 
@@ -205,21 +170,13 @@ kubectl -n model-lab port-forward job/gemma 8000:8000
 
 ### Weight storage: signed OCI `ImageVolume` artifacts
 
-**Amazon S3 Files** is retired. As of December 2026, **CI is the only place that ever talks to Hugging Face**:
+{{% notice info "Where are the model weights actually stored?" %}}
+**At rest**: inside our private OCI registry (**AWS ECR** or **GCP Artifact Registry**) as an immutable, **cosign-signed** artifact. **At runtime**: cached on the GPU Spot node's **local NVMe** instance store and mounted read-only at `/models/base` via Kubernetes **`ImageVolume`** — no PVC, no network filesystem, and zero Hugging Face access from the cluster.
+{{% /notice %}}
 
-```text
-models/<name>.yaml (repo, 40-char commit, licence, SHA-256 per file)
-        │
-        ▼
-.github/workflows/model-weights.yaml (GitHub OIDC → AWS & GCP)
-  1. scripts/models/weights_image.py streams each file as an uncompressed
-     tar layer straight into ECR (zero local disk usage)
-  2. oras cp copies the exact same digest to Artifact Registry
-  3. cosign sign (keyless) + cosign verify in both registries
-        │
-        ▼
-kubelet mounts the read-only ImageVolume at /models/base (NVMe RAID0)
-```
+**CI is the only place that ever talks to Hugging Face**:
+
+{{< img src="weight-storage-flow.png" alt="Model weight storage flow: at rest in ECR / Artifact Registry, at runtime read-only on local NVMe" width="1200" caption="Weight lifecycle: built and signed in CI outside the cluster, stored durably in a private registry, and mounted read-only from local NVMe." >}}
 
 What this buys us:
 
@@ -231,16 +188,7 @@ What this buys us:
 
 > **Admission status**: a fail-closed Kyverno `ImageValidatingPolicy` enforcing registry prefix and keyless workflow signature on namespace `llm` is ready, but gated on upgrading from Kyverno 1.20.0 (which cannot read `ImageVolume` fields) to **Kyverno 1.20.1**. Until then, the `@sha256:` digest in each claim pins the content.
 
-{{% notice warning "Why we retired Amazon S3 Files (NFS / EFS CSI)" %}}
-On paper, S3 Files (GA April 2026) looked like a clean fit. In practice, running it on Kubernetes surfaced four painful failure modes:
-
-1. **`hf download` fcntl deadlocks** — `huggingface_hub` grabs a `.gitignore.lock` that hangs on NFS (`echo hi` returns instantly while `ls /models` blocks forever). The workaround required `--max-workers 1` plus a marker file.
-2. **Access Point `root_directory` required** — without a dedicated sub-tree, `/` stays owned by `root:root` (`0755`) and kubelet fails `subPath mkdir` for UID `1001`. Changing `root_directory` replaces the `fsap-*` resource, forcing every PV/PVC consumer to be recreated (`volumeHandle` is immutable).
-3. **`efs-csi-node` OOMKills disguised as permission errors** — with undersized default limits (often 256 Mi), the node plugin OOMs under concurrent mounts. The kernel mount stays alive, but every *new* mount fails with a misleading `mount.nfs4: access denied`.
-4. **Orphan access points invisible to OpenTofu** — S3 Files blocks `tofu destroy` while any out-of-state AP remains attached, requiring manual cleanup through the CloudControl API.
-
-Moving to OCI `ImageVolume` wiped out this entire class of operational bugs.
-{{% /notice %}}
+Moving to immutable OCI artifacts eliminated an entire class of network-filesystem headaches — download lockups, permission edge cases, and maintaining an extra CSI driver.
 
 ---
 
@@ -452,7 +400,7 @@ One pragmatic adjustment for scale-to-zero: the **`CronJob` ships with `suspend:
 
 In May 2026, I had built a neat showcase… carrying four always-warm GPUs, two gateway stacks, a classifier sitting ahead of authentication, and a brittle NFS layer. Impressive on a slide; heavier than it deserved to be in real life.
 
-The December 2026 redesign feels like a real step forward precisely because it **deleted moving parts**: no S3 Files, no EFS CSI, no preload Job, no Envoy AI Gateway, no Iris, no serving-side Valkey, and zero GPU spend when nobody is using it.
+The December 2026 redesign feels like a real step forward precisely because it **deleted moving parts**: no network-storage CSI driver, no preload Job, no Envoy AI Gateway, no Iris, no serving-side Valkey, and zero GPU spend when nobody is using it.
 
 ### What stays honestly true
 
@@ -497,7 +445,7 @@ The roadmap in [`ai-native-ref`](https://airef.ogenki.io) is straightforward: ru
 ### Historical references (May 2026)
 - [Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct) & [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B)
 - [DeepSeek V4 / V4-Pro](https://api-docs.deepseek.com/) & [vLLM-Omni](https://github.com/vllm-project/vllm-omni)
-- [Amazon S3 Files (retired)](https://aws.amazon.com/blogs/aws/launching-s3-files-making-s3-buckets-accessible-as-file-systems/), [Envoy AI Gateway (retired)](https://github.com/envoyproxy/ai-gateway) & [vLLM Semantic Router / Iris (retired)](https://github.com/vllm-project/semantic-router)
+- [Envoy AI Gateway (retired)](https://github.com/envoyproxy/ai-gateway) & [vLLM Semantic Router / Iris (retired)](https://github.com/vllm-project/semantic-router)
 
 ### Previous articles in the series
 - [Agentic Coding: concepts and hands-on use cases](/post/series/agentic_ai/ai-coding-agent/) — Part 1
