@@ -79,7 +79,7 @@ Je me pose donc trois questions :
 
 **Trois « oui », et la PR peut partir seule. Un seul « non », et un humain la relit.**
 
-{{< img src="merge-three-questions.png" alt="Une PR dont la CI est verte passe trois questions : le changement est-il borné, son sens est-il vérifié par autre chose que son auteur, une erreur est-elle réversible ? Trois oui mènent à un merge sans humain, avec une surveillance de main et un revert si besoin. Un seul non envoie la PR à un humain, avec la raison écrite sur la PR" width="1240" link="true" caption="Trois questions, posées à chaque PR." >}}
+{{< img src="merge-three-questions.png" alt="Une PR dont la CI est verte passe trois questions : le changement est-il borné, son sens est-il vérifié par autre chose que son auteur, une erreur est-elle réversible ? Trois oui mènent à un merge sans humain, avec une surveillance de main et un revert si besoin. Un seul non envoie la PR à un humain, avec la raison écrite sur la PR" width="1240" link="true" caption="Borné, vérifié, réversible : trois questions posées à chaque PR." >}}
 <br>
 
 Dans Maku, ces réponses s'écrivent dans une **merge policy** : une ressource Kubernetes (`MergePolicy`), versionnée dans Git, qui décrit une famille de changements. À chaque PR, le **merge gate** lit le diff et cherche une policy qui le couvre. S'il en trouve une, il peut merger. Sinon il passe la main, **en disant pourquoi**.
