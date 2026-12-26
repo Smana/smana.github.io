@@ -152,7 +152,7 @@ Renovate ne publie pas le statut `renovate/stability-days` sur ses PR marquées 
 
 ### 🚨 Une règle d'alerte : réparée, ou toujours muette ?
 
-L'alerte `KarpenterCanNotRegisterNewNodes` doit me prévenir quand un nœud démarre, mais ne rejoint jamais le cluster. En réalité, **elle ne pouvait pas sonner** : Karpenter n'expose aucune des deux métriques qu'elle compare. J'avais pourtant approuvé [une PR](https://github.com/Smana/cloud-native-ref/pull/2795) qui corrigeait une faute de frappe dans son texte. Deux lignes, une CI verte, et rien vu. 😅
+L'alerte `KarpenterCanNotRegisterNewNodes` doit me prévenir quand un nœud démarre, mais ne rejoint jamais le cluster. En réalité, **elle ne pouvait pas sonner** : Karpenter n'expose aucune des deux métriques qu'elle compare. [Une PR](https://github.com/Smana/cloud-native-ref/pull/2795) avait pourtant corrigé une faute de frappe dans son texte : deux lignes, une CI verte, approuvée et mergée sans que personne ne remarque le problème. 😅
 
 Il suffit donc de changer de métrique ? Voici deux corrections possibles :
 
