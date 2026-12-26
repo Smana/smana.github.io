@@ -56,9 +56,9 @@ The AI layer now lives in its own repository, [**`ai-native-ref`**](https://aire
 
 ## :world_map: Stack overview
 
-Instead of a long changelog, here is **six months of simplification in one picture** — May 2026 on the left, the leaner stack we run today on the right:
+Instead of a long changelog, here is **six months of simplification in one picture** — May 2026 on top, the leaner stack we run today below:
 
-{{< img src="architecture-before-after.png" alt="Before and after comparison of the self-hosted LLM stack (May 2026 vs December 2026)" width="1400" caption="May to December 2026: fewer moving parts to patch, zero idle GPU spend, and a weight storage path you can actually trace at a glance." >}}
+{{< img src="architecture-before-after.png" alt="Before and after comparison of the self-hosted LLM stack (May 2026 vs December 2026)" width="960" caption="May to December 2026: fewer moving parts to patch, zero idle GPU spend, and a weight storage path you can actually trace at a glance." >}}
 
 | Layer | Before (May 2026) | After (December 2026) |
 |---|---|---|
@@ -176,7 +176,7 @@ kubectl -n model-lab port-forward job/gemma 8000:8000
 
 **CI is the only place that ever talks to Hugging Face**:
 
-{{< img src="weight-storage-flow.png" alt="Model weight storage flow: at rest in ECR / Artifact Registry, at runtime read-only on local NVMe" width="1200" caption="Weight lifecycle: built and signed in CI outside the cluster, stored durably in a private registry, and mounted read-only from local NVMe." >}}
+{{< img src="weight-storage-flow.png" alt="Model weight storage flow: at rest in ECR / Artifact Registry, at runtime read-only on local NVMe" width="960" caption="Weight lifecycle: built and signed in CI outside the cluster, stored durably in a private registry, and mounted read-only from local NVMe." >}}
 
 What this buys us:
 
