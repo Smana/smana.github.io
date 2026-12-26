@@ -38,7 +38,7 @@ Dans l'[article précédent](/fr/post/series/agentic_ai/agent-factory-2-maku/), 
 * 🌗 Accorder cette autonomie **progressivement**, et savoir la retirer
 
 {{% notice info "D'où viennent les exemples ?" %}}
-De mes dépôts publics, avec [Maku](https://maku.build/) en **v0.66.0**. Le tri des PR, les tests rejoués et les validations de la tâche suivie plus bas ont été faits avec Claude Code, sur mes instructions. Les trois questions, elles, valent quel que soit l'outil.
+De mes dépôts publics, avec [Maku](https://maku.build/) en **v0.66** et **v0.67**. Le tri des PR, les tests rejoués et les validations des tâches suivies plus bas ont été faits avec Claude Code, sur mes instructions. Les trois questions, elles, valent quel que soit l'outil.
 {{% /notice %}}
 
 ## 👥 La qualité se joue avant la PR
@@ -150,46 +150,52 @@ Avec cette règle, KEDA peut partir seul. CloudNativePG attend un humain, avec l
 Renovate ne publie pas le statut `renovate/stability-days` sur ses PR marquées `[SECURITY]`, faute de délai à respecter. Une policy qui l'exige, comme ci-dessus, les laissera à un humain. Pour les automatiser, prévoyez une policy dédiée, avec la preuve par le rendu.
 {{% /notice %}}
 
-### 🚨 Une règle d'alerte : réparée, ou muette ?
+### 🚨 Une règle d'alerte : réparée, ou toujours muette ?
 
-L'alerte `MetricsServerUnavailable` sonne en continu alors que tout va bien (je l'avais cassée exprès, pour un test). Voici deux corrections possibles :
+L'alerte `KarpenterCanNotRegisterNewNodes` doit me prévenir quand un nœud démarre, mais ne rejoint jamais le cluster. En réalité, **elle ne pouvait pas sonner** : Karpenter n'expose aucune des deux métriques qu'elle compare. J'avais pourtant approuvé [une PR](https://github.com/Smana/cloud-native-ref/pull/2795) qui corrigeait une faute de frappe dans son texte. Deux lignes, une CI verte, et rien vu. 😅
+
+Il suffit donc de changer de métrique ? Voici deux corrections possibles :
 
 ```diff
-# Correction A : le nom du Deployment était mal orthographié
--  expr: absent(kube_deployment_…_available{deployment="metrics-servr"} > 0)
-+  expr: absent(kube_deployment_…_available{deployment="metrics-server"} > 0)
+# Correction A : la bonne métrique
+-  expr: sum by (nodepool) (karpenter_nodeclaims_launched) - …
++  expr: max by (nodepool) (…{type="Registered",reason="NodeNotFound"})
+   for: 15m
 
-# Correction B : on patiente un peu plus avant d'alerter
--  for: 5m
-+  for: 24h
+# Correction B : la bonne métrique, et un délai plus court
+-  expr: sum by (nodepool) (karpenter_nodeclaims_launched) - …
++  expr: max by (nodepool) (…{type="Registered",reason="NodeNotFound"})
+-  for: 15m
++  for: 10m
 ```
 
-Dans les deux cas : une ligne, un YAML valide, une CI verte, et **l'alerte se tait**. La première la répare. La seconde la rend muette, et on ne le découvrira que le jour où `metrics-server` tombera vraiment.
+Les deux sont valides, et se ressemblent beaucoup dans un diff. Pourtant, **la première reste muette** : au bout de 15 minutes, Karpenter abandonne le nœud, et la métrique disparaît avec lui, juste avant que l'alerte ne sonne.
 
 Ce qui manque ici, ce n'est pas un relecteur plus attentif : c'est **un test qui dit quand l'alerte doit sonner**.
 
 ```yaml
 # Le test de l'alerte (extrait)
-- name: no replica for 10 minutes fires
+- name: a NodeClaim that never registers fires after 10 minutes
   input_series:
-    - {series: 'kube_deployment_…_available{deployment="metrics-server"}', values: "0x60"}
+    - {series: 'operator_nodeclaim_…{reason="NodeNotFound",…}', values: "1x15"}
   alert_rule_test:
-    - eval_time: 10m
-      alertname: MetricsServerUnavailable
-      exp_alerts: [{exp_labels: {severity: critical}}]
+    - {eval_time: 9m, alertname: KarpenterCanNotRegisterNewNodes, exp_alerts: []}
+    - eval_time: 12m
+      alertname: KarpenterCanNotRegisterNewNodes
+      exp_alerts: [{exp_labels: {severity: warning, nodepool: default}}]
 ```
 
-J'ai rejoué les deux corrections avec ce test, dans le vérificateur de Maku :
+J'ai rejoué plusieurs versions de la règle avec ce test :
 
-| Ce que le test vérifie | Règle cassée | Correction A | Correction B |
-|---|---|---|---|
-| Tout va bien : silence | ❌ | ✅ | ✅ |
-| Aucun réplica pendant 10 minutes : l'alerte sonne | ✅ | ✅ | ❌ |
-| **Verdict de Maku** | | **acceptée** | **refusée** |
+| Ce que le test vérifie | Règle d'origine | A : 15 minutes | Trop pressée : 1 minute | B : 10 minutes |
+|---|---|---|---|---|
+| Un nœud n'arrive jamais : l'alerte sonne | ❌ | ❌ | ✅ | ✅ |
+| Un nœud met 3 minutes à arriver : silence | ✅ | ✅ | ❌ | ✅ |
+| **Résultat** | **refusée** | **refusée** | **refusée** | **acceptée** |
 
-La policy `alert-rules` exige donc maintenant deux étapes : un **plan**, approuvé par un humain avant le code, puis un **test**, écrit par un autre agent que celui qui corrige (`requires: [plan, tests]`).
+La policy `alert-rules` exige donc deux étapes : un **plan**, approuvé par un humain avant le code, puis un **test**, écrit par un autre agent que celui qui corrige (`requires: [plan, tests]`). La factory a ainsi livré la correction B ([PR #3134](https://github.com/Smana/cloud-native-ref/pull/3134)) en une demi-heure, pour **0,79 $**.
 
-Voici comment Maku résume cette policy, avant et après :
+Voici comment Maku résume cette policy, avant et après l'ajout de ces deux étapes :
 
 > **Avant** : _Never merges without you: nothing checks what a change to YAML under `observability/` means._
 >
@@ -222,7 +228,7 @@ Par accident, j'ai aussi un point de comparaison : lors d'un premier essai, la p
 
 Sur la seconde, Maku conclut : _Policy `tested-fix` would have merged this. Meaning checked by the test contract._ Coût total : **1,60 $**, en un peu plus d'une heure.
 
-Tout n'a pas été fluide : j'ai dû relancer la tâche deux fois. La seconde vaut le détour : le linter refusait une ligne **du test**, que l'implementer n'a pas le droit de modifier. Au lieu de contourner la règle, il a rendu la main.
+Tout n'a pas été fluide : j'ai dû relancer la tâche deux fois. La seconde vaut le détour : le linter refusait une ligne **du test**, que l'implementer n'a pas le droit de modifier. Au lieu de contourner la règle, il a rendu la main. Depuis, [un second bug](https://github.com/Smana/image-gallery/pull/97) a suivi le même chemin sans relance, pour 0,63 $.
 
 {{% notice tip "Que chercher en relisant un plan ?" %}}
 Ce qu'il **oublie**. Le premier test que j'avais préparé ne couvrait que l'image : la moitié de correction serait passée au vert. L'issue et le plan citent donc les deux endroits, un par un.
@@ -266,7 +272,7 @@ Une fois la policy `live`, le filet reste tendu :
 Soyons honnêtes : sur huit dépôts, **une seule policy est `live`**, celle des liens de la doc. Les trois cas de cet article sont en `shadow` : Maku écrit ce qu'il ferait, et je merge.
 
 * **Dépendances : 0 accord sur 5.** Renovate mergeait avant moi, et un merge sans humain ne prouve pas qu'un humain était d'accord. Il laisse désormais à Maku les versions *patch* et mineures de tout ce qui est déployé.
-* **Alertes : 0 accord sur 20. Bugs : 1 sur 20**, celui de la PR ci-dessus. Il montre que le circuit fonctionne, pas encore que la policy mérite ma confiance.
+* **Alertes : 1 accord sur 20. Bugs : 2 sur 20.** Ce sont les PR citées plus haut. Elles montrent que le circuit fonctionne, pas encore que ces policies méritent ma confiance.
 
 Ce qui me soulage déjà au quotidien, c'est tout ce qui précède le merge : la PR arrive testée, relue, avec la raison de son attente.
 {{% /notice %}}
