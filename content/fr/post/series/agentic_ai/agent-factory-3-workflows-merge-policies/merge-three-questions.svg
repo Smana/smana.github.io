@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 400" width="1240" height="400" font-family="Inter, 'Noto Sans', 'DejaVu Sans', Arial, sans-serif" font-size="16">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5578"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #4a5578; stroke-width: 1.6; }
+      .gate { fill: #eef2fb; stroke: #1f5fae; stroke-width: 1.8; }
+      .human { fill: #fdf3e2; stroke: #9a5b00; stroke-width: 1.8; }
+      .auto { fill: #e8f5ee; stroke: #1c7a4a; stroke-width: 1.8; }
+      .t { fill: #171c3a; font-weight: 600; text-anchor: middle; }
+      .s { fill: #3d4566; font-size: 14px; text-anchor: middle; }
+      .l { fill: #3d4566; font-size: 14px; font-style: italic; }
+      .a { stroke: #4a5578; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1240" height="400" fill="#f7f8fc"/>
+
+  <rect class="box" x="20" y="50" width="160" height="110" rx="10"/>
+  <text class="t" x="100" y="92">A pull request</text>
+  <text class="s" x="100" y="116">CI is green,</text>
+  <text class="s" x="100" y="135">now what?</text>
+
+  <rect class="gate" x="240" y="50" width="200" height="110" rx="10"/>
+  <text class="t" x="340" y="84">1. Bounded?</text>
+  <text class="s" x="340" y="110">known files, few lines,</text>
+  <text class="s" x="340" y="129">predictable shape</text>
+
+  <rect class="gate" x="500" y="50" width="200" height="110" rx="10"/>
+  <text class="t" x="600" y="84">2. Meaning checked?</text>
+  <text class="s" x="600" y="110">by something other</text>
+  <text class="s" x="600" y="129">than its author</text>
+
+  <rect class="gate" x="760" y="50" width="200" height="110" rx="10"/>
+  <text class="t" x="860" y="84">3. Reversible?</text>
+  <text class="s" x="860" y="110">a mistake is visible</text>
+  <text class="s" x="860" y="129">and quick to undo</text>
+
+  <rect class="auto" x="1020" y="50" width="200" height="110" rx="10"/>
+  <text class="t" x="1120" y="84">Merged on its own</text>
+  <text class="s" x="1120" y="110">main is watched,</text>
+  <text class="s" x="1120" y="129">reverted if needed</text>
+
+  <path class="a" d="M180,105 H238"/>
+  <path class="a" d="M440,105 H498"/>
+  <path class="a" d="M700,105 H758"/>
+  <path class="a" d="M960,105 H1018"/>
+  <text class="l" x="456" y="95">yes</text>
+  <text class="l" x="716" y="95">yes</text>
+  <text class="l" x="976" y="95">yes</text>
+
+  <rect class="human" x="240" y="260" width="720" height="90" rx="10"/>
+  <text class="t" x="600" y="298">A human reviews</text>
+  <text class="s" x="600" y="323">with the reason written on the PR; approving the commit triggers the merge</text>
+
+  <path class="a" d="M340,160 V258"/>
+  <path class="a" d="M600,160 V258"/>
+  <path class="a" d="M860,160 V258"/>
+  <text class="l" x="350" y="215">no</text>
+  <text class="l" x="610" y="215">no</text>
+  <text class="l" x="870" y="215">no</text>
+</svg>
