@@ -25,7 +25,18 @@ Faire tourner un agent dans un pod est devenu assez courant, en témoignent les 
 
 C'est le rôle de **[Maku](https://maku.build/)**, le cœur de l'Agent Factory. On ne l'avait abordé que succinctement dans le [premier article](/fr/post/series/agentic_ai/agent-factory-1-vue-ensemble/) ; il est temps d'ouvrir la boîte.
 
-Cette fois, je ne vais pas commencer par l'architecture. Partons d'un cas hyper simple : **j'ai un changement à faire, et je le confie à la factory depuis mon coding agent**. On va regarder ce que ça donne pour ensuite décrire les composants qui entrent en jeu. 🚀
+Cette fois, je ne vais pas commencer par l'architecture. Avant de plonger dans le détail, voici un **aperçu de Maku en 90 secondes** :
+
+<center>
+<video width="1200" controls playsinline preload="metadata" poster="https://maku.build/media/maku-overview-poster.jpg" style="max-width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 6px; background: #070b22;">
+  <source src="https://maku.build/media/maku-overview.mp4" type="video/mp4">
+  Votre navigateur ne supporte pas la lecture vidéo.
+</video>
+</center>
+<center><i>Maku en 90 secondes : d'une issue ou d'un projet entier à des PR relues et contrôlées (avec son et sous-titres anglais intégrés).</i></center>
+<br>
+
+Ensuite, partons d'un cas hyper simple : **j'ai un changement à faire, et je le confie à la factory depuis mon coding agent**. On va regarder ce que ça donne pour ensuite décrire les composants qui entrent en jeu. 🚀
 
 ## 🎯 Objectifs de cet article
 
@@ -42,7 +53,7 @@ Cette fois, je ne vais pas commencer par l'architecture. Partons d'un cas hyper 
   Votre navigateur ne supporte pas la lecture vidéo.
 </video>
 </center>
-<center><i>Un run plus récent, vu depuis sa room, et la room interactive sont sur <a href="https://maku.build/">maku.build</a>.</i></center>
+<center><i>Un run plus récent, vu depuis sa room, et la room interactive sont sur <a href="https://maku.build/demo/">maku.build/demo</a>.</i></center>
 <br>
 
 Le contexte : je travaille sur [airef.ogenki.io](https://airef.ogenki.io/) et, en passant, je remarque une erreur dans la référence de configuration : le budget de l'app Slack n'affiche pas les bonnes valeurs.
@@ -113,7 +124,7 @@ Reprenons la démo, composant par composant :
 
 * 🚀 **`maku-run-controller`**, le lanceur. Pour chaque agent, il crée une sandbox isolée via **[Agent Substrate](https://github.com/agent-substrate/substrate)** (par défaut depuis la `v0.65.0`) : **gVisor** pour les dépôts `public`, et des **microVMs Kata Containers / Cloud Hypervisor** pour les dépôts `internal`, avec un egress fermé par défaut (`ActorEgressPolicy`) et des certificats SPIFFE éphémères émis via `PodCertificateRequest` (Kubernetes `1.37+`). Un mode `pod` reste disponible en repli, notamment pour les démos locales.
 
-* 🤖 **`maku-harness`**, l'agent. C'est l'image qui tourne dans la sandbox : [OpenHands](https://github.com/OpenHands/OpenHands) par défaut (ou `maku-opencode` pour OpenCode en opt-in), `gh`, et de quoi ouvrir la PR — **sans aucun secret** sur le disque ni en variable d'environnement. Les tokens GitHub et les JWT de modèle sont injectés à la volée hors de la sandbox par `atenet-egress`.
+* 🤖 **`maku-harness`**, l'agent. C'est l'image qui tourne dans la sandbox : [OpenHands](https://github.com/OpenHands/OpenHands) par défaut (ou `maku-opencode` pour OpenCode et `maku-codex` pour Codex en opt-in), `gh`, et de quoi ouvrir la PR — **sans aucun secret** sur le disque ni en variable d'environnement. Les tokens GitHub et les JWT de modèle sont injectés à la volée hors de la sandbox par `atenet-egress`.
 
 * 🌉 **`maku-bridge`**, le messager. Déployé **hors de la sandbox** dans `agent-system` (il communique avec le harnais en mTLS via `atenet-router`, avec repli en sidecar natif en mode `pod`), il remonte les événements de l'agent vers la room et redescend mes consignes (les *steers*, on y revient plus bas). L'agent, lui, ne détient jamais le token de la room.
 
@@ -139,14 +150,14 @@ Pourquoi ne pas se contenter des logs du pod ? Parce qu'ils disparaissent avec l
 
 * 👥 **Partagée** : une room accueille plusieurs humains et agents. Tout le monde suit et échange, mais un seul *driver* à la fois peut réorienter l'agent, et celui qui a guidé un run ne peut pas approuver ses demandes.
 
-Dans la Web UI, le bandeau d'état et la carte **Needs you** disent en une ligne ce qui est attendu de vous :
+Dans la Web UI, le bandeau d'état résume la situation en une ligne (quand la tâche attend une action, une carte **Needs you** s'affiche juste en dessous), avec le budget consommé, le bilan des runs et le rail d'exécution à droite :
 
-{{< img src="maku-room.png" alt="Une room Maku qui attend une approbation : le bandeau « Waiting — review and approve PR #33 », le budget consommé, le mode du merge gate (review · unarmed), la carte « Approve the pull request? » sous « Needs you », le début du bilan, le rail Runs à droite avec l'implementer, le reviewer et la revue du mainteneur en attente, et en bas le champ d'une ligne pour ajouter une consigne au prochain run" width="1100" caption="Une room qui attend mon retour : l'action à faire, le budget, le rail des étapes et la boîte de consigne (à manipuler dans la [démo interactive](https://maku.build/demo/))." >}}
+{{< img src="maku-room.png" alt="Une room Maku terminée sur Smana/maku-agent-ready-demo (#42 → PR #44) : la barre de navigation (Rooms, Projects, Routines, Repositories), le bandeau « Done — merged by hand », le budget consommé (0,19 $ sur 5,10 $), le mode du merge gate (review · unarmed), la carte Outcome (4 checks verts, 2 runs, 8 min), les lignes dépliables implementer et reviewer avec le nombre d'appels d'outils et le coût, le rail Runs à droite (implementer glm-5.4 et reviewer gemini-4-neon), et le champ en bas pour ajouter une consigne au prochain run" width="1100" caption="La room du run réel visible dans la vidéo d'intro (#42 → PR #44) : résultat, budget, détail par agent, rail des étapes et boîte de consigne (à manipuler dans la [démo interactive](https://maku.build/demo/))." >}}
 <br>
 
-Et quand plusieurs tâches tournent en parallèle, la liste des rooms fait remonter en tête celles qui ont besoin de vous (à côté des vues **Projects**, **Routines**, **Policies** et **Learning**) :
+Et quand plusieurs tâches tournent ou s'enchaînent, la liste des rooms les regroupe par état (avec en tête celles qui attendent votre action, à côté des vues **Projects**, **Routines** et **Repositories**) :
 
-{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Policies, Learning), le bouton New task, les onglets Open et Closed, et trois tâches regroupées sous Needs you, chacune avec sa raison et un bouton Review ou Retry, au-dessus des tâches terminées" width="1100" caption="La liste des rooms : ce qui attend votre action ressort immédiatement." >}}
+{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Repositories), le bouton New task, les onglets Open et Closed, le filtre par dépôt et la recherche, au-dessus des rooms récentes avec leur statut, leur PR et leur auteur" width="1100" caption="La liste des rooms : accès rapide à chaque tâche, filtres par dépôt et bouton New task." >}}
 <br>
 
 ## 🚪 Les autres portes d'entrée
@@ -214,6 +225,9 @@ Le merge automatique, lui, se mérite. Une `MergePolicy` décrit une famille de 
 2. **`live`** : quand elle a suffisamment de bonnes décisions à son actif, on la promeut en changeant une ligne. Elle merge alors seule, avec un plafond quotidien.
 3. **Retour à la case départ** : au premier incident, un disjoncteur coupe la voie et rend la main aux humains.
 
+{{< img src="maku-repositories.png" alt="La vue Repositories de Maku listant huit dépôts avec le nombre de policies live et shadow, les PR mergées automatiquement ou après approbation sur 30 jours et la prochaine étape avant promotion, au-dessus du catalogue des policies disponibles" width="1100" caption="La vue Repositories : état des merge policies (shadow et live) par dépôt, progression vers la promotion et catalogue des policies." >}}
+<br>
+
 ## 🧭 La factory chez vous ?
 
 **Maku se suffit à lui-même.** Un cluster Kubernetes, un chart Helm, et vous branchez ce que vous avez déjà : votre fournisseur OIDC, votre PostgreSQL, votre CNI. Rien ne vous oblige à reprendre mon infrastructure. Et pour un premier essai, `task demo` monte le tout sur un laptop en un quart d'heure (en mode `pod`, sans Agent Substrate ni gVisor, sur un dépôt public, avec votre propre clé de modèle).
@@ -248,7 +262,7 @@ Dans le prochain article, on regardera de près les **workflows** et les **merge
 ## 🔖 Références
 
 * [`maku`](https://github.com/Smana/maku) : le dépôt · [site et documentation](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [quickstart sur un laptop](https://maku.build/docs/get-started/quickstart/) · [guide utilisateur](https://maku.build/docs/guide/) · [feuille de route](https://maku.build/docs/status/)
-* [Démo : la version longue du screencast (sur maku.build)](https://maku.build/) et [la room interactive à manipuler](https://maku.build/demo/)
+* [Vidéo de présentation (sur maku.build)](https://maku.build/) et [démo interactive : un run complet et sa room à manipuler](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref) : le déploiement de référence · [documentation](https://airef.ogenki.io/) · [Maku sur Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [état du déploiement](https://airef.ogenki.io/docs/status/)
 * [ADR-0057 : pourquoi `ai-native-ref` a son propre dépôt](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)
 * [Agent Substrate](https://github.com/agent-substrate/substrate) ([sandboxing dans Maku](https://maku.build/docs/concepts/sandboxing/)) · [gVisor](https://gvisor.dev/) · [Kata Containers](https://katacontainers.io/) · [agentgateway](https://agentgateway.dev/) · [OpenHands](https://github.com/OpenHands/OpenHands) · [gitleaks](https://github.com/gitleaks/gitleaks) · [Model Context Protocol](https://modelcontextprotocol.io/)

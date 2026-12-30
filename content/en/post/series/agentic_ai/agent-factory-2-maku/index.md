@@ -25,7 +25,18 @@ Running an agent in a pod has become fairly common—just look at the talks at r
 
 That's the job of **[Maku](https://maku.build/)**, the heart of the Agent Factory. The [first post](/post/series/agentic_ai/agent-factory-1-overview/) only touched on it—time to open it up.
 
-This time, I'm skipping the architecture diagram up front. Let's start with a dead-simple example instead: **I have a change to make, and I hand it to the factory from my coding agent**. We'll watch what happens, then look at the components involved. 🚀
+This time, I'm skipping the architecture diagram up front. Before diving in, here's a **90-second overview of Maku**:
+
+<center>
+<video width="1200" controls playsinline preload="metadata" poster="https://maku.build/media/maku-overview-poster.jpg" style="max-width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 6px; background: #070b22;">
+  <source src="https://maku.build/media/maku-overview.mp4" type="video/mp4">
+  Your browser does not support video playback.
+</video>
+</center>
+<center><i>Maku in 90 seconds: from a single issue or a whole project to reviewed, controlled PRs (with narration and burned-in English captions).</i></center>
+<br>
+
+Next, let's start with a dead-simple example: **I have a change to make, and I hand it to the factory from my coding agent**. We'll watch what happens, then look at the components involved. 🚀
 
 ## 🎯 Goals
 
@@ -42,7 +53,7 @@ This time, I'm skipping the architecture diagram up front. Let's start with a de
   Your browser does not support video playback.
 </video>
 </center>
-<center><i>A more recent run, seen from its room, and the interactive room live on <a href="https://maku.build/">maku.build</a>.</i></center>
+<center><i>A more recent run, seen from its room, and the interactive room live on <a href="https://maku.build/demo/">maku.build/demo</a>.</i></center>
 <br>
 
 Some context: I'm working on [airef.ogenki.io](https://airef.ogenki.io/) and along the way, I spot a mistake in the configuration reference—the Slack app's budget shows the wrong values.
@@ -113,7 +124,7 @@ Let's replay the demo, one component at a time:
 
 * 🚀 **`maku-run-controller`**, the launcher. For each agent, it creates an isolated sandbox through **[Agent Substrate](https://github.com/agent-substrate/substrate)** (the default since `v0.65.0`): **gVisor** for `public` repositories and hardware-virtualized **Kata Containers / Cloud Hypervisor microVMs** for `internal` ones, with default-deny egress (`ActorEgressPolicy`) and short-lived SPIFFE certificates issued via Kubernetes `1.37+` `PodCertificateRequest`. A `pod` mode remains available as a fallback, notably for local demos.
 
-* 🤖 **`maku-harness`**, the agent. It's the image that runs in the sandbox: [OpenHands](https://github.com/OpenHands/OpenHands) by default (or opt-in `maku-opencode` for OpenCode), `gh`, and everything needed to open a PR—with **zero secrets** on disk or in environment variables. GitHub tokens and model JWTs are injected at egress outside the sandbox by `atenet-egress`.
+* 🤖 **`maku-harness`**, the agent. It's the image that runs in the sandbox: [OpenHands](https://github.com/OpenHands/OpenHands) by default (or opt-in `maku-opencode` for OpenCode and `maku-codex` for Codex), `gh`, and everything needed to open a PR—with **zero secrets** on disk or in environment variables. GitHub tokens and model JWTs are injected at egress outside the sandbox by `atenet-egress`.
 
 * 🌉 **`maku-bridge`**, the messenger. Deployed **outside the sandbox** in `agent-system` (talking to the harness over `atenet-router` mTLS, with a native sidecar fallback in `pod` mode), it streams the agent's events up to the room and sends my instructions back down (the *steers*—more on those below). The agent itself never holds the room's token.
 
@@ -143,14 +154,14 @@ Why not settle for the pod's logs? Because they disappear as soon as the pod is 
 
 * 👥 **Shared**: a room hosts several humans and agents. Everyone can follow along and chat, but only one *driver* at a time can redirect the agent, and whoever guided a run can't approve its requests.
 
-In the Web UI, the status banner and the **Needs you** card tell you in one line what you need to do next:
+In the Web UI, the status banner summarizes the room in one line (when the task waits on a human, a **Needs you** card appears right beneath it), alongside the budget spent, the outcome card, and the run rail on the right:
 
-{{< img src="maku-room.png" alt="A Maku room waiting for an approval: the banner “Waiting — review and approve PR #33”, the budget spent, the merge gate mode (review · unarmed), the “Approve the pull request?” card under “Needs you”, the start of the outcome, the Runs rail on the right with the implementer, the reviewer and the maintainer review still waiting, and the one-line box at the bottom to add an instruction for the next run" width="1100" caption="A room waiting for my input: the action to take, the budget, the stage rail, and the instruction box (try it in the [interactive demo](https://maku.build/demo/))." >}}
+{{< img src="maku-room.png" alt="A finished Maku room on Smana/maku-agent-ready-demo (#42 → PR #44): the top navigation bar (Rooms, Projects, Routines, Repositories), the “Done — merged by hand” banner, the budget spent ($0.19 of $5.10), the merge gate mode (review · unarmed), the Outcome card (4 checks passed, 2 runs, 8 min), collapsible implementer and reviewer rows with tool call counts and cost, the Runs rail on the right (implementer glm-5.4 and reviewer gemini-4-neon), and the one-line box at the bottom to add an instruction for the next run" width="1100" caption="The room from the real run shown in the intro video (#42 → PR #44): outcome, budget, per-agent breakdown, stage rail, and instruction box (try it in the [interactive demo](https://maku.build/demo/))." >}}
 <br>
 
-And when several tasks run in parallel, the room list puts the ones that need you right at the top (alongside the **Projects**, **Routines**, **Policies**, and **Learning** views):
+And when several tasks run side by side, the room list groups them by status (putting the ones that need your input at the top, alongside the **Projects**, **Routines**, and **Repositories** views):
 
-{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Policies, Learning), the New task button, the Open and Closed tabs, and three tasks grouped under Needs you, each with its reason and a Review or Retry button, above the finished ones" width="1100" caption="The room list: what needs your input stands out right away." >}}
+{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Repositories), the New task button, the Open and Closed tabs, the repository filter and search bar, above recent rooms with their status, PR link, and author" width="1100" caption="The room list: quick access to every task, repository filters, and the New task button." >}}
 <br>
 
 ## 🚪 Other ways in
@@ -225,6 +236,9 @@ Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk cha
 2. **`live`**: once it has enough good decisions under its belt, you promote it by changing one line. From then on it merges on its own, with a daily cap.
 3. **Back to square one**: at the first incident, a circuit breaker shuts the lane down and hands control back to humans.
 
+{{< img src="maku-repositories.png" alt="Maku's Repositories view listing eight repositories with their live and shadow policy counts, 30-day autonomous and after-approval merges, and the next promotion step, above the policy catalog" width="1100" caption="The Repositories view: shadow and live merge policies per repository, progress toward promotion, and the policy catalog." >}}
+<br>
+
 ## 🧭 Running it yourself
 
 **Maku stands on its own.** Bring a Kubernetes cluster and a Helm chart, and plug in what you already have—your OIDC provider, PostgreSQL, and CNI. You don't have to adopt my stack at all. And for a first try, `task demo` brings the whole thing up on a laptop in about 15 minutes (in `pod` mode, without Agent Substrate or gVisor, against a public repo, using your own model API key).
@@ -259,7 +273,7 @@ In the next post, we'll take a close look at **workflows** and **merge policies*
 ## 🔖 References
 
 * [`maku`](https://github.com/Smana/maku): the repository · [website and docs](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [laptop quickstart](https://maku.build/docs/get-started/quickstart/) · [user guide](https://maku.build/docs/guide/) · [status and roadmap](https://maku.build/docs/status/)
-* [Demo: the long screencast (on maku.build)](https://maku.build/) and [the interactive room to explore](https://maku.build/demo/)
+* [Overview video (on maku.build)](https://maku.build/) and [interactive demo: a full recorded run and its room to explore](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref): the reference deployment · [documentation](https://airef.ogenki.io/) · [Maku on Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [deployment status](https://airef.ogenki.io/docs/status/)
 * [ADR-0057: why `ai-native-ref` has its own repository](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)
 * [Agent Substrate](https://github.com/agent-substrate/substrate) ([sandboxing in Maku](https://maku.build/docs/concepts/sandboxing/)) · [gVisor](https://gvisor.dev/) · [Kata Containers](https://katacontainers.io/) · [agentgateway](https://agentgateway.dev/) · [OpenHands](https://github.com/OpenHands/OpenHands) · [gitleaks](https://github.com/gitleaks/gitleaks) · [Model Context Protocol](https://modelcontextprotocol.io/)
