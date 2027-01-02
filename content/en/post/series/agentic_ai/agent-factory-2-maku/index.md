@@ -161,7 +161,7 @@ In the Web UI, the status banner summarizes the room in one line (when the task 
 
 And when several tasks run side by side, the room list groups them by status (putting the ones that need your input at the top, alongside the **Projects**, **Routines**, and **Repositories** views):
 
-{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Repositories), the New task button, the Open and Closed tabs, the repository filter and search bar, above recent rooms with their status, PR link, and author" width="1100" caption="The room list: quick access to every task, repository filters, and the New task button." >}}
+{{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Repositories), the New task button, the Open and Closed tabs, the repository filter and search bar, above rooms grouped into Needs you (3), Running (2), and Waiting (3)" width="1100" link="true" caption="The room list: tasks grouped by status (`Needs you`, `Running`, `Waiting`), repository filters, and the `New task` button." >}}
 <br>
 
 ### 🗺️ Beyond a single task: multi-repo Projects
@@ -169,6 +169,9 @@ And when several tasks run side by side, the room list groups them by status (pu
 When a change spans several repositories under the same GitHub owner, you don't have to babysit a chain of issues by hand. Since `v0.68.0`, a single handoff can create a **Project**—a multi-repository plan with a dedicated approval page, explicit step-by-step blockers, and **Start / Pause / Stop** controls sharing one budget ceiling.
 
 If one repository needs a tagged release from another before moving on (`releases: "v*"`), Maku waits for that release to land and then hands the next step over to an agent automatically.
+
+{{< img src="maku-projects.png" alt="A multi-repository Project detail view in Maku (Smana/maku-agent-ready-demo#53): progress (0 of 2 done, 1 needs you), shared budget spent ($0.06 of $10.20), Pause project button, Approve pull request #55 banner, and ordered steps across maku-agent-ready-demo#54 (Step 1) and image-gallery#99 (Step 2 waiting on Step 1)" width="1100" link="true" caption="A multi-repo Project (`/projects/<id>`): shared budget ceiling, `Pause project` control, and explicit cross-repository dependencies between `maku-agent-ready-demo` and `image-gallery`." >}}
+<br>
 
 ## 🚪 Other ways in
 
@@ -223,6 +226,9 @@ An agent that writes the code and then grades its own work quickly talks itself 
 
 To tune workflows without guessing, `v0.68.0` adds a **`/workflows`** page: you can inspect each workflow's stages in execution order with clear model labels, and try out a change with a cost estimate before committing any YAML. Each repository can also pick its own default workflow directly in `.github/maku.yaml`.
 
+{{< img src="maku-workflows.png" alt="Maku's Workflows page (/workflows) showing stages in execution order, model labels, and budget caps for quick (up to $5.10), standard (default in 8 repositories, up to $5.10), careful (up to $13.60), and thorough (up to $13.60), with “if it fails” escalation arrows and “yours” badges marking platform overrides" width="1100" link="true" caption="The `/workflows` page: ordered stage flows, model labels, cost ceilings, fallback escalation, and `yours` badges marking platform-level customizations." >}}
+<br>
+
 <center>
 <video width="540" autoplay loop muted playsinline>
   <source src="maku-workflows.mp4" type="video/mp4">
@@ -240,13 +246,13 @@ The factory isn't limited to small fixes. For a new feature, everything hinges o
 
 By default, a maintainer merges. In my setup, I turned on the `approveToMerge` option: **my approval of the current commit is enough**, and the *merger* GitHub App does the rest. In the demo, a policy already covered this kind of docs fix, but it's still in `shadow` mode. In `live` mode, it would have auto-merged; here, I still made the final call.
 
-Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk changes (fixing docs, for instance): allowed files, diff size, green CI, and the reviewer's verdict. Maku ships **5 catalog merge policies** out of the box (with `deps-minor` and `observability-rules` added in `v0.68.0`), and each one moves through stages:
+Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk changes (fixing docs, for instance): allowed files, diff size, green CI, and the reviewer's verdict. Maku ships **5 catalog merge policies** out of the box (with `deps-minor` and `observability-rules` added in `v0.68.0`)—each platform picks which ones to enable and can layer in its own custom policies—and every policy moves through stages:
 
 1. **`shadow`**: the policy watches. It records what it *would have* decided, but a human still merges.
 2. **`live`**: once it has enough good decisions under its belt, you promote it by changing one line. From then on it merges on its own, with a daily cap.
 3. **Back to square one**: at the first incident, a circuit breaker shuts the lane down and hands control back to humans.
 
-{{< img src="maku-repositories.png" alt="Maku's Repositories view listing eight repositories with their live and shadow policy counts, 30-day autonomous and after-approval merges, and the next promotion step, above the policy catalog" width="1100" caption="The Repositories view: shadow and live merge policies per repository, progress toward promotion, and the policy catalog." >}}
+{{< img src="maku-repositories.png" alt="Maku's Repositories view listing eight repositories with their live and shadow policy counts, 30-day autonomous and after-approval merges, and the next promotion step, above the platform's active eight-policy catalog (alert-rules, dead-links, deps-minor, deps-patch, docs, docs-links, kb-entries, and tested-fix)" width="1100" link="true" caption="The `Repositories` view (`/policies`): shadow and live merge policies per repository, progress toward promotion, and the active policy catalog on my cluster (combining Maku's built-in policies with `ai-native-ref`'s custom ones like `alert-rules` and `tested-fix`)." >}}
 <br>
 
 ### 🧹 Upkeep routines and read-only probes

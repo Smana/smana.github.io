@@ -157,7 +157,7 @@ Dans la Web UI, le bandeau d'état résume la situation en une ligne (quand la t
 
 Et quand plusieurs tâches tournent ou s'enchaînent, la liste des rooms les regroupe par état (avec en tête celles qui attendent votre action, à côté des vues **Projects**, **Routines** et **Repositories**) :
 
-{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Repositories), le bouton New task, les onglets Open et Closed, le filtre par dépôt et la recherche, au-dessus des rooms récentes avec leur statut, leur PR et leur auteur" width="1100" caption="La liste des rooms : accès rapide à chaque tâche, filtres par dépôt et bouton New task." >}}
+{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Repositories), le bouton New task, les onglets Open et Closed, le filtre par dépôt et la recherche, au-dessus des rooms regroupées en Needs you (3), Running (2) et Waiting (3)" width="1100" link="true" caption="La liste des rooms : tâches regroupées par priorité (`Needs you`, `Running`, `Waiting`), filtres par dépôt et bouton `New task`." >}}
 <br>
 
 ### 🧩 D'une tâche à un projet multi-dépôts
@@ -165,6 +165,9 @@ Et quand plusieurs tâches tournent ou s'enchaînent, la liste des rooms les reg
 Un changement déborde parfois sur plusieurs dépôts d'un même propriétaire (une librairie, puis les services qui la consomment). En `v0.68.0`, les **projets multi-dépôts** permettent de partir d'un seul handoff pour tout orchestrer : Maku prépare une page d'approbation du plan, affiche les blocages étape par étape et donne les commandes **Start / Pause / Stop** sous un **plafond de budget partagé**.
 
 Entre deux dépôts, une tâche peut attendre qu'une release correspondante soit publiée (`releases: "v*"`) avant de passer le relais à l'agent suivant (*handover*). Plus besoin de recoller les morceaux à la main entre plusieurs issues.
+
+{{< img src="maku-projects.png" alt="La vue détail d'un projet multi-dépôts dans Maku (Smana/maku-agent-ready-demo#53) : avancement (0 sur 2 terminées, 1 needs you), budget partagé consommé (0,06 $ sur 10,20 $), bouton Pause project, bannière Approve pull request #55 et enchaînement des étapes entre maku-agent-ready-demo#54 (étape 1) et image-gallery#99 (étape 2 en attente)" width="1100" link="true" caption="Un projet multi-dépôts (`/projects/<id>`) : plafond de budget partagé, commande `Pause project` et dépendances explicites entre `maku-agent-ready-demo` et `image-gallery`." >}}
+<br>
 
 ## 🚪 Les autres portes d'entrée
 
@@ -212,6 +215,9 @@ Un agent seul qui écrit le code puis évalue son propre travail finit vite par 
 
 Depuis la `v0.68.0`, la page **`/workflows`** permet d'inspecter chaque workflow étape par étape dans son ordre d'exécution, avec des libellés de modèles lisibles plutôt que des identifiants bruts. On peut aussi y essayer une modification avec une **estimation de coût** avant de commiter le moindre YAML — et chaque dépôt peut désormais choisir son workflow par défaut dans `.github/maku.yaml`.
 
+{{< img src="maku-workflows.png" alt="La page Workflows de Maku (/workflows) affichant dans l'ordre d'exécution les étapes, modèles et plafonds de budget de quick (jusqu'à 5,10 $), standard (par défaut sur 8 dépôts, jusqu'à 5,10 $), careful (jusqu'à 13,60 $) et thorough (jusqu'à 13,60 $), avec les flèches d'escalade « if it fails » et le badge « yours » sur les réglages propres à la plateforme" width="1100" link="true" caption="La page `/workflows` : étapes dans l'ordre d'exécution, modèles, plafonds de coût, escalade en cas d'échec et badge `yours` sur les réglages personnalisés par la plateforme." >}}
+<br>
+
 <center>
 <video width="540" autoplay loop muted playsinline>
   <source src="maku-workflows.mp4" type="video/mp4">
@@ -235,9 +241,9 @@ Le merge automatique, lui, se mérite. Une `MergePolicy` décrit une famille de 
 2. **`live`** : quand elle a suffisamment de bonnes décisions à son actif, on la promeut en changeant une ligne. Elle merge alors seule, avec un plafond quotidien.
 3. **Retour à la case départ** : au premier incident, un disjoncteur coupe la voie et rend la main aux humains.
 
-Pour ne pas repartir de zéro, Maku `v0.68.0` propose **5 politiques de fusion prêtes à l'emploi** dans son catalogue (dont `deps-minor` et `observability-rules`), que l'on peut activer en `shadow` puis promouvoir dépôt par dépôt :
+Pour ne pas repartir de zéro, Maku `v0.68.0` embarque **5 politiques de fusion prêtes à l'emploi** dans son catalogue (dont `deps-minor` et `observability-rules`) : chaque plateforme choisit lesquelles activer ou complète le catalogue avec ses propres règles, en les démarrant en `shadow` avant de les promouvoir dépôt par dépôt :
 
-{{< img src="maku-repositories.png" alt="La vue Repositories de Maku listant huit dépôts avec le nombre de policies live et shadow, les PR mergées automatiquement ou après approbation sur 30 jours et la prochaine étape avant promotion, au-dessus du catalogue des policies disponibles" width="1100" caption="La vue Repositories : état des merge policies (shadow et live) par dépôt, progression vers la promotion et catalogue des policies." >}}
+{{< img src="maku-repositories.png" alt="La vue Repositories de Maku listant huit dépôts avec le nombre de policies live et shadow, les PR mergées automatiquement ou après approbation sur 30 jours et la prochaine étape avant promotion, au-dessus du catalogue des huit policies actives sur cette plateforme (dont alert-rules, dead-links, deps-minor, deps-patch, docs, docs-links, kb-entries et tested-fix)" width="1100" link="true" caption="La vue `Repositories` (`/policies`) : état des merge policies (`shadow` et `live`) par dépôt, progression vers la promotion et catalogue actif sur mon cluster (policies fournies par Maku combinées aux règles maison d'`ai-native-ref`, comme `alert-rules` ou `tested-fix`)." >}}
 <br>
 
 ### 🧹 Les routines d'entretien
