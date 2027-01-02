@@ -33,7 +33,7 @@ Cette fois, je ne vais pas commencer par l'architecture. Avant de plonger dans l
   Votre navigateur ne supporte pas la lecture vidéo.
 </video>
 </center>
-<center><i>Maku v0.68.0 en 90 secondes : d'une issue ou d'un projet entier à des PR relues et contrôlées (avec son et sous-titres anglais intégrés).</i></center>
+<center><i>Maku <code>v0.68.0</code> en 90 secondes : d'une issue ou d'un projet multi-dépôts à des PR relues et contrôlées (avec son et sous-titres anglais intégrés).</i></center>
 <br>
 
 Ensuite, partons d'un cas hyper simple : **j'ai un changement à faire, et je le confie à la factory depuis mon coding agent**. On va regarder ce que ça donne pour ensuite décrire les composants qui entrent en jeu. 🚀
@@ -111,7 +111,7 @@ Une phrase, une issue, deux agents, un verdict, un merge : qui a fait quoi ? C'e
 
 Maku suit le modèle des **opérateurs Kubernetes** : tout est déclaré dans des CRD (`Task`, `Room`, `Project`, `AgentRun`, `MergePolicy`…) que quelques contrôleurs écrits en Go réconcilient en boucle. Une tâche est donc une ressource Kubernetes comme une autre : on peut faire un `kubectl get tasks`, et ça, je kiffe ! 😄
 
-{{< img src="maku-components.png" alt="Les composants de Maku : quatre portes d'entrée (coding agent, Web UI, Slack, GitHub), le control plane dans agent-system avec maku-broker, maku-slack, maku-factory, maku-run-controller et maku-bridge (externe), la sandbox Agent Substrate (gVisor ou microVM) de chaque run sans aucun secret à l'intérieur avec maku-harness/opencode et atenet-egress, et maku-gateway comme unique porte de sortie vers les modèles et les outils MCP" width="1300" link="true" caption="Quatre portes d'entrée, un control plane, une sandbox Agent Substrate par run — aucun secret dans la sandbox." >}}
+{{< img src="maku-components.png" alt="Les composants de Maku : quatre portes d'entrée (coding agent, Web UI, Slack, GitHub), le control plane dans agent-system avec maku-broker, maku-slack, maku-factory, maku-run-controller et maku-bridge (externe), la sandbox Agent Substrate (gVisor ou microVM) de chaque run sans aucun secret à l'intérieur avec maku-harness/opencode/codex et atenet-egress, et maku-gateway comme unique porte de sortie vers les modèles et les outils MCP" width="1300" link="true" caption="Quatre portes d'entrée, un control plane, une sandbox Agent Substrate par run — aucun secret dans la sandbox." >}}
 <br>
 
 Reprenons la démo, composant par composant :
@@ -136,7 +136,7 @@ Côté GitHub, chez moi, trois GitHub Apps se partagent les droits : celle de la
 
 Chaque tâche a sa **room** : l'espace où l'on suit tout ce qui s'y passe. Dans la démo, son lien s'affichait dans mon terminal.
 
-{{< img src="room.gif" width="480" >}}
+{{< img src="room.gif" alt="Trafalgar Law déployant sa sphère Room dans One Piece" width="480" >}}
 
 Dans *One Piece*, la *Room* de Trafalgar Law est une sphère hors de laquelle son pouvoir ne fonctionne pas, mais où il peut tout examiner, tout découper et tout réassembler, sans que rien ne meure. Une room Maku joue le même rôle pour une tâche : tout s'y voit, tout s'y pilote, et rien ne s'y perd.
 
@@ -190,7 +190,7 @@ Budget    up to $2.00
 
 On ajuste en répondant dans le thread, puis un mainteneur clique sur **Confirm** et c'est parti. Ensuite, Slack reste discret : un message au démarrage, un si la tâche a besoin de vous, un à l'ouverture de la PR, et une ligne de bilan à la fin (PR mergée, coût, durée).
 
-En `v0.68.0`, **Slack Team Rooms** rend l'échange encore plus fluide : une `@mention` répond sur place dans les canaux liés ou ouvre un **fil DM conversationnel en 1:1** synchronisé avec la room d'équipe — avec un bouton **Mute** pour couper le bruit, et une carte neutre sans métadonnées (*Lock 3 stub*) dès qu'un dépôt privé est concerné. L'**App Home** a également été repensé autour de trois vues directes : **Needs** (ce qui attend votre action), **Open projects** et **Open rooms**.
+En `v0.68.0`, les **rooms d'équipe** se prolongent directement dans Slack : une `@mention` notifie la personne directement dans le canal lié ou ouvre un **fil DM conversationnel en 1:1** synchronisé avec la room d'équipe — avec un bouton **Mute** pour couper le bruit, et une carte neutre sans métadonnées (*Lock 3*, la barrière de Maku pour les dépôts privés dans le chat) dès qu'un dépôt privé est concerné. L'**App Home** a également été repensé autour de trois vues directes : **Needs** (ce qui attend votre action), **Open projects** et **Open rooms**.
 
 ### 🐙 Depuis GitHub
 
@@ -279,7 +279,7 @@ Dans le prochain article, on regardera de près les **workflows** et les **merge
 
 ## 🔖 Références
 
-* [`maku`](https://github.com/Smana/maku) : le dépôt · [site et documentation](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [quickstart sur un laptop](https://maku.build/docs/get-started/quickstart/) · [guide utilisateur](https://maku.build/docs/guide/) · [feuille de route](https://maku.build/docs/status/)
+* [`maku`](https://github.com/Smana/maku) : le dépôt · [site et documentation](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [quickstart sur un laptop](https://maku.build/docs/get-started/quickstart/) · [guide utilisateur](https://maku.build/docs/use/) · [feuille de route](https://maku.build/docs/status/)
 * [Vidéo de présentation (sur maku.build)](https://maku.build/) et [démo interactive : un run complet et sa room à manipuler](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref) : le déploiement de référence · [documentation](https://airef.ogenki.io/) · [Maku sur Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [état du déploiement](https://airef.ogenki.io/docs/status/)
 * [ADR-0057 : pourquoi `ai-native-ref` a son propre dépôt](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)

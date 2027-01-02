@@ -41,9 +41,9 @@ Next, let's start with a dead-simple example: **I have a change to make, and I h
 ## 🎯 Goals
 
 * 🎬 Follow a **real task**, from prompt to merge
-* 🏗️ Understand what happens under the hood: **Maku's components** and the **room**
+* 🏗️ Understand what happens under the hood: **Maku's components**, the **room**, and **multi-repo Projects**
 * 🚪 Explore the other ways in: **Slack** and **GitHub**
-* 🔄 Get a first look at **workflows** and **merge policies** (the next post is dedicated to them)
+* 🔄 Get a first look at **workflows**, **upkeep routines**, and **merge policies** (the next post is dedicated to them)
 
 ## 🎬 Handing off a task without leaving the terminal
 
@@ -111,7 +111,7 @@ One sentence, one issue, two agents, a verdict, a merge: who did what? Time to l
 
 Maku follows the **Kubernetes operator** pattern: everything is declared in CRDs (Custom Resource Definitions—`Task`, `Room`, `Project`, `AgentRun`, `MergePolicy`…) that a handful of Go controllers reconcile continuously. So a task is a Kubernetes resource like any other—you can run `kubectl get tasks`, and I love that! 😄
 
-{{< img src="maku-components.png" alt="Maku's components: four ways in (coding agent, Web UI, Slack, GitHub), the control plane in agent-system with maku-broker, maku-slack, maku-factory, maku-run-controller and external maku-bridge, the Agent Substrate sandbox (gVisor or microVM) of each run with zero secrets inside running maku-harness/opencode and atenet-egress, and maku-gateway as the only way out to the models and MCP tools" width="1300" link="true" caption="Four ways in, one control plane, one Agent Substrate sandbox per run — zero secrets inside the sandbox." >}}
+{{< img src="maku-components.png" alt="Maku's components: four ways in (coding agent, Web UI, Slack, GitHub), the control plane in agent-system with maku-broker, maku-slack, maku-factory, maku-run-controller and external maku-bridge, the Agent Substrate sandbox (gVisor or microVM) of each run with zero secrets inside running maku-harness/opencode/codex and atenet-egress, and maku-gateway as the only way out to the models and MCP tools" width="1300" link="true" caption="Four ways in, one control plane, one Agent Substrate sandbox per run — zero secrets inside the sandbox." >}}
 <br>
 
 Let's replay the demo, one component at a time:
@@ -140,7 +140,7 @@ On the GitHub side, my setup splits permissions across three GitHub Apps:
 
 Every task has its **room**—the space where you can follow everything happening on that task. In the demo, a link to it popped up right in my terminal.
 
-{{< img src="room.gif" width="480" >}}
+{{< img src="room.gif" alt="Trafalgar Law activating his Room sphere in One Piece" width="480" >}}
 
 In *One Piece*, Trafalgar Law's *Room* is a sphere where his power applies—outside it, nothing; inside it, he can inspect anything, take it apart, and put it back together, and nothing dies. A Maku room does the same for a task: everything in it can be seen, everything can be steered, and nothing gets lost.
 
@@ -194,7 +194,7 @@ Budget    up to $2.00
 
 You adjust it by replying in the thread, then a maintainer clicks **Confirm** and off it goes. After that, Slack stays quiet: one message when the task starts, one if it needs you, one when the PR opens, and a one-line recap at the end (PR merged, cost, duration).
 
-In `v0.68.0`, **Team rooms** also connect directly to Slack: `@mention`ing someone pings them in-place in a bound channel, or opens a 1:1 DM thread synced back to the room's Team tab (with a **Mute** button to step out). For private repositories, Maku posts a zero-metadata **Lock 3** stub so no code or private context leaks into Slack. And the redesigned **App Home** groups everything you need to keep an eye on: **Needs**, **Open projects**, and **Open rooms**.
+In `v0.68.0`, **Team rooms** also connect directly to Slack: `@mention`ing someone pings them in-place in a bound channel, or opens a 1:1 DM thread synced back to the room's Team tab (with a **Mute** button to step out). For private repositories, Maku posts a zero-metadata stub (*Lock 3*, Maku's private-repo chat fence) so no code or private context leaks into Slack. And the redesigned **App Home** groups everything you need to keep an eye on: **Needs**, **Open projects**, and **Open rooms**.
 
 ### 🐙 From GitHub
 
@@ -221,10 +221,12 @@ An agent that writes the code and then grades its own work quickly talks itself 
 * **`quick`**: the implementer alone, for trivial changes.
 * **`careful`**: the `standard` workflow, wrapped with a **scoper** that frames the task upfront (and asks a question if the issue is vague) and a **judge** that checks the acceptance criteria before the review.
 
+To tune workflows without guessing, `v0.68.0` adds a **`/workflows`** page: you can inspect each workflow's stages in execution order with clear model labels, and try out a change with a cost estimate before committing any YAML. Each repository can also pick its own default workflow directly in `.github/maku.yaml`.
+
 <center>
 <video width="540" autoplay loop muted playsinline>
   <source src="maku-workflows.mp4" type="video/mp4">
-  Your browser does not support the video tag.
+  Your browser does not support video playback.
 </video>
 </center>
 <center><i>The workflow picks the roles; the merge gate judges the diff.</i></center>
@@ -233,8 +235,6 @@ An agent that writes the code and then grades its own work quickly talks itself 
 {{% notice tip "What about a complex task?" %}}
 The factory isn't limited to small fixes. For a new feature, everything hinges on a **well-written issue**: clear specs and verifiable acceptance criteria. With `careful`, the scoper uses them to scope the work, the judge to check the result, and the team follows it all in the same room.
 {{% /notice %}}
-
-To tune workflows without guessing, `v0.68.0` adds a **`/workflows`** page: you can inspect each workflow's stages in execution order with clear model labels, and try out a change with a cost estimate before committing any YAML. Each repository can also pick its own default workflow directly in `.github/maku.yaml`.
 
 ### 🚦 Merge policies: who gets to merge?
 
@@ -275,13 +275,12 @@ I've put a lot of time into this project (and quite a few tokens 😅). Next, I'
 
 At first, all I wanted was a small web interface to launch agents in sandboxes and keep a record of what they did. Then I got hooked, one thing led to another, and it grew into the Agent Factory, with Maku at its heart.
 
-My north star hasn't changed, though: it has to feel **natural for the developer**. Whether you start from Claude Code, OpenCode, a Slack thread, or a GitHub issue, all the security machinery stays backstage, and the human keeps the final say where their judgment matters.
+My north star hasn't changed, though: it has to feel **natural for the developer**. Whether you start from Claude Code, OpenCode, a Slack thread, or a GitHub issue, all the security machinery stays backstage, and the human keeps the final say where their judgment matters. The architecture keeps getting leaner along the way, too: `v0.68.0` retired the older `coordination` mechanism in favor of **Projects**—fewer overlapping concepts to explain and maintain.
 
 A few things to keep in mind:
 
 * Conversational planning on private repositories is opt-in (it requires an `internal` planner route and explicit acknowledgement; otherwise file the issue directly or use structured handoff).
 * Approve-to-merge is opt-in (off by default).
-* On the simplification side, `v0.68.0` retired the older `coordination` mechanism in favor of **Projects**—fewer overlapping concepts to explain and maintain.
 * For now, I'm the only maintainer using it day to day.
 * The cost of a task depends heavily on the model you pick.
 
@@ -289,7 +288,7 @@ In the next post, we'll take a close look at **workflows** and **merge policies*
 
 ## 🔖 References
 
-* [`maku`](https://github.com/Smana/maku): the repository · [website and docs](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [laptop quickstart](https://maku.build/docs/get-started/quickstart/) · [user guide](https://maku.build/docs/guide/) · [status and roadmap](https://maku.build/docs/status/)
+* [`maku`](https://github.com/Smana/maku): the repository · [website and docs](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [laptop quickstart](https://maku.build/docs/get-started/quickstart/) · [user guide](https://maku.build/docs/use/) · [status and roadmap](https://maku.build/docs/status/)
 * [Overview video (on maku.build)](https://maku.build/) and [interactive demo: a full recorded run and its room to explore](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref): the reference deployment · [documentation](https://airef.ogenki.io/) · [Maku on Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [deployment status](https://airef.ogenki.io/docs/status/)
 * [ADR-0057: why `ai-native-ref` has its own repository](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)
