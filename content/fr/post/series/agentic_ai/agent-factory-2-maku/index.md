@@ -33,7 +33,7 @@ Cette fois, je ne vais pas commencer par l'architecture. Avant de plonger dans l
   Votre navigateur ne supporte pas la lecture vidéo.
 </video>
 </center>
-<center><i>Maku en 90 secondes : d'une issue ou d'un projet entier à des PR relues et contrôlées (avec son et sous-titres anglais intégrés).</i></center>
+<center><i>Maku <code>v0.68.0</code> en 90 secondes : d'une issue ou d'un projet multi-dépôts à des PR relues et contrôlées (avec son et sous-titres anglais intégrés).</i></center>
 <br>
 
 Ensuite, partons d'un cas hyper simple : **j'ai un changement à faire, et je le confie à la factory depuis mon coding agent**. On va regarder ce que ça donne pour ensuite décrire les composants qui entrent en jeu. 🚀
@@ -41,9 +41,9 @@ Ensuite, partons d'un cas hyper simple : **j'ai un changement à faire, et je le
 ## 🎯 Objectifs de cet article
 
 * 🎬 Suivre une **vraie tâche**, du prompt jusqu'au merge
-* 🏗️ Comprendre ce qui se passe sous le capot : les **composants de Maku** et la **room**
+* 🏗️ Comprendre ce qui se passe sous le capot : les **composants de Maku**, la **room** et les **projets multi-dépôts**
 * 🚪 Découvrir les autres portes d'entrée : **Slack** et **GitHub**
-* 🔄 Avoir un premier aperçu des **workflows** et des **merge policies** (le prochain article leur est consacré)
+* 🔄 Avoir un premier aperçu des **workflows**, des **routines** et des **merge policies** (le prochain article leur est consacré)
 
 ## 🎬 Une tâche déléguée sans quitter son terminal
 
@@ -109,9 +109,9 @@ Cette commande ouvre le SSO, enregistre le serveur MCP `maku` et, pour Claude Co
 
 Une phrase, une issue, deux agents, un verdict, un merge : qui a fait quoi ? C'est le moment de regarder sous le capot.
 
-Maku suit le modèle des **opérateurs Kubernetes** : tout est déclaré dans des CRD (`Task`, `Room`, `AgentRun`, `MergePolicy`…) que quelques contrôleurs écrits en Go réconcilient en boucle. Une tâche est donc une ressource Kubernetes comme une autre : on peut faire un `kubectl get tasks`, et ça, je kiffe ! 😄
+Maku suit le modèle des **opérateurs Kubernetes** : tout est déclaré dans des CRD (`Task`, `Room`, `Project`, `AgentRun`, `MergePolicy`…) que quelques contrôleurs écrits en Go réconcilient en boucle. Une tâche est donc une ressource Kubernetes comme une autre : on peut faire un `kubectl get tasks`, et ça, je kiffe ! 😄
 
-{{< img src="maku-components.png" alt="Les composants de Maku : quatre portes d'entrée (coding agent, Web UI, Slack, GitHub), le control plane dans agent-system avec maku-broker, maku-slack, maku-factory, maku-run-controller et maku-bridge (externe), la sandbox Agent Substrate (gVisor ou microVM) de chaque run sans aucun secret à l'intérieur avec maku-harness/opencode et atenet-egress, et maku-gateway comme unique porte de sortie vers les modèles et les outils MCP" width="1300" link="true" caption="Quatre portes d'entrée, un control plane, une sandbox Agent Substrate par run — aucun secret dans la sandbox." >}}
+{{< img src="maku-components.png" alt="Les composants de Maku : quatre portes d'entrée (coding agent, Web UI, Slack, GitHub), le control plane dans agent-system avec maku-broker, maku-slack, maku-factory, maku-run-controller et maku-bridge (externe), la sandbox Agent Substrate (gVisor ou microVM) de chaque run sans aucun secret à l'intérieur avec maku-harness/opencode/codex et atenet-egress, et maku-gateway comme unique porte de sortie vers les modèles et les outils MCP" width="1300" link="true" caption="Quatre portes d'entrée, un control plane, une sandbox Agent Substrate par run — aucun secret dans la sandbox." >}}
 <br>
 
 Reprenons la démo, composant par composant :
@@ -136,7 +136,7 @@ Côté GitHub, chez moi, trois GitHub Apps se partagent les droits : celle de la
 
 Chaque tâche a sa **room** : l'espace où l'on suit tout ce qui s'y passe. Dans la démo, son lien s'affichait dans mon terminal.
 
-{{< img src="room.gif" width="480" >}}
+{{< img src="room.gif" alt="Trafalgar Law déployant sa sphère Room dans One Piece" width="480" >}}
 
 Dans *One Piece*, la *Room* de Trafalgar Law est une sphère hors de laquelle son pouvoir ne fonctionne pas, mais où il peut tout examiner, tout découper et tout réassembler, sans que rien ne meure. Une room Maku joue le même rôle pour une tâche : tout s'y voit, tout s'y pilote, et rien ne s'y perd.
 
@@ -157,7 +157,16 @@ Dans la Web UI, le bandeau d'état résume la situation en une ligne (quand la t
 
 Et quand plusieurs tâches tournent ou s'enchaînent, la liste des rooms les regroupe par état (avec en tête celles qui attendent votre action, à côté des vues **Projects**, **Routines** et **Repositories**) :
 
-{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Repositories), le bouton New task, les onglets Open et Closed, le filtre par dépôt et la recherche, au-dessus des rooms récentes avec leur statut, leur PR et leur auteur" width="1100" caption="La liste des rooms : accès rapide à chaque tâche, filtres par dépôt et bouton New task." >}}
+{{< img src="maku-rooms.png" alt="La liste des rooms de Maku avec la barre de navigation (Rooms, Projects, Routines, Repositories), le bouton New task, les onglets Open et Closed, le filtre par dépôt et la recherche, au-dessus des rooms regroupées en Needs you (3), Running (2) et Waiting (3)" width="1100" link="true" caption="La liste des rooms : tâches regroupées par priorité (`Needs you`, `Running`, `Waiting`), filtres par dépôt et bouton `New task`." >}}
+<br>
+
+### 🧩 D'une tâche à un projet multi-dépôts
+
+Un changement déborde parfois sur plusieurs dépôts d'un même propriétaire (une librairie, puis les services qui la consomment). En `v0.68.0`, les **projets multi-dépôts** permettent de partir d'un seul handoff pour tout orchestrer : Maku prépare une page d'approbation du plan, affiche les blocages étape par étape et donne les commandes **Start / Pause / Stop** sous un **plafond de budget partagé**.
+
+Entre deux dépôts, une tâche peut attendre qu'une release correspondante soit publiée (`releases: "v*"`) avant de passer le relais à l'agent suivant (*handover*). Plus besoin de recoller les morceaux à la main entre plusieurs issues.
+
+{{< img src="maku-projects.png" alt="La vue détail d'un projet multi-dépôts dans Maku (Smana/maku-agent-ready-demo#53) : avancement (0 sur 2 terminées, 1 needs you), budget partagé consommé (0,06 $ sur 10,20 $), bouton Pause project, bannière Approve pull request #55 et enchaînement des étapes entre maku-agent-ready-demo#54 (étape 1) et image-gallery#99 (étape 2 en attente)" width="1100" link="true" caption="Un projet multi-dépôts (`/projects/<id>`) : plafond de budget partagé, commande `Pause project` et dépendances explicites entre `maku-agent-ready-demo` et `image-gallery`." >}}
 <br>
 
 ## 🚪 Les autres portes d'entrée
@@ -184,6 +193,8 @@ Budget    up to $2.00
 
 On ajuste en répondant dans le thread, puis un mainteneur clique sur **Confirm** et c'est parti. Ensuite, Slack reste discret : un message au démarrage, un si la tâche a besoin de vous, un à l'ouverture de la PR, et une ligne de bilan à la fin (PR mergée, coût, durée).
 
+En `v0.68.0`, les **rooms d'équipe** se prolongent directement dans Slack : une `@mention` notifie la personne directement dans le canal lié ou ouvre un **fil DM conversationnel en 1:1** synchronisé avec la room d'équipe — avec un bouton **Mute** pour couper le bruit, et une carte neutre sans métadonnées (*Lock 3*, la barrière de Maku pour les dépôts privés dans le chat) dès qu'un dépôt privé est concerné. L'**App Home** a également été repensé autour de trois vues directes : **Needs** (ce qui attend votre action), **Open projects** et **Open rooms**.
+
 ### 🐙 Depuis GitHub
 
 La voie classique : on écrit une issue, on pose le label `factory/ready`, et Maku s'en charge. Quelques labels permettent de piloter la suite : `workflow:careful` pour une tâche délicate, `factory/hold` pour geler le merge, `factory/stop` pour tout arrêter.
@@ -201,6 +212,11 @@ Un agent seul qui écrit le code puis évalue son propre travail finit vite par 
 * **`standard`**, le workflow par défaut, celui de la démo : un **implementer** écrit le changement et ouvre la PR, puis un **reviewer** la relit avec un regard neuf.
 * **`quick`** : l'implementer seul, pour les changements triviaux.
 * **`careful`** : le workflow `standard`, encadré par un **scoper** qui cadre d'abord la tâche (et pose une question si l'issue est floue) et un **judge** qui vérifie les critères d'acceptation avant la review.
+
+Depuis la `v0.68.0`, la page **`/workflows`** permet d'inspecter chaque workflow étape par étape dans son ordre d'exécution, avec des libellés de modèles lisibles plutôt que des identifiants bruts. On peut aussi y essayer une modification avec une **estimation de coût** avant de commiter le moindre YAML — et chaque dépôt peut désormais choisir son workflow par défaut dans `.github/maku.yaml`.
+
+{{< img src="maku-workflows.png" alt="La page Workflows de Maku (/workflows) affichant dans l'ordre d'exécution les étapes, modèles et plafonds de budget de quick (jusqu'à 5,10 $), standard (par défaut sur 8 dépôts, jusqu'à 5,10 $), careful (jusqu'à 13,60 $) et thorough (jusqu'à 13,60 $), avec les flèches d'escalade « if it fails » et le badge « yours » sur les réglages propres à la plateforme" width="1100" link="true" caption="La page `/workflows` : étapes dans l'ordre d'exécution, modèles, plafonds de coût, escalade en cas d'échec et badge `yours` sur les réglages personnalisés par la plateforme." >}}
+<br>
 
 <center>
 <video width="540" autoplay loop muted playsinline>
@@ -225,8 +241,16 @@ Le merge automatique, lui, se mérite. Une `MergePolicy` décrit une famille de 
 2. **`live`** : quand elle a suffisamment de bonnes décisions à son actif, on la promeut en changeant une ligne. Elle merge alors seule, avec un plafond quotidien.
 3. **Retour à la case départ** : au premier incident, un disjoncteur coupe la voie et rend la main aux humains.
 
-{{< img src="maku-repositories.png" alt="La vue Repositories de Maku listant huit dépôts avec le nombre de policies live et shadow, les PR mergées automatiquement ou après approbation sur 30 jours et la prochaine étape avant promotion, au-dessus du catalogue des policies disponibles" width="1100" caption="La vue Repositories : état des merge policies (shadow et live) par dépôt, progression vers la promotion et catalogue des policies." >}}
+Pour ne pas repartir de zéro, Maku `v0.68.0` embarque **5 politiques de fusion prêtes à l'emploi** dans son catalogue (dont `deps-minor` et `observability-rules`) : chaque plateforme choisit lesquelles activer ou complète le catalogue avec ses propres règles, en les démarrant en `shadow` avant de les promouvoir dépôt par dépôt :
+
+{{< img src="maku-repositories.png" alt="La vue Repositories de Maku listant huit dépôts avec le nombre de policies live et shadow, les PR mergées automatiquement ou après approbation sur 30 jours et la prochaine étape avant promotion, au-dessus du catalogue des huit policies actives sur cette plateforme (dont alert-rules, dead-links, deps-minor, deps-patch, docs, docs-links, kb-entries et tested-fix)" width="1100" link="true" caption="La vue `Repositories` (`/policies`) : état des merge policies (`shadow` et `live`) par dépôt, progression vers la promotion et catalogue actif sur mon cluster (policies fournies par Maku combinées aux règles maison d'`ai-native-ref`, comme `alert-rules` ou `tested-fix`)." >}}
 <br>
+
+### 🧹 Les routines d'entretien
+
+Au-delà des tâches lancées à la demande, les **routines** prennent en charge l'entretien récurrent de vos dépôts. La `v0.68.0` embarque **11 routines de départ** dans le catalogue (avec l'ajout de `ci-optimize`, `tests-coverage-gaps`, `codegen-drift` et `vuln-triage`) ainsi que **6 sondes GitHub Actions en lecture seule** prêtes à l'emploi (`actions-findings`).
+
+Pour confronter ça au réel, `Smana/maku` en utilise déjà 4 sur lui-même : dès son premier passage, `probe-ci-audit.yaml` a repéré deux jobs CI non mis en cache qui prenaient entre 11 et 24 minutes sur `main`. 😅
 
 ## 🧭 La factory chez vous ?
 
@@ -248,7 +272,7 @@ J'ai passé beaucoup de temps sur ce projet (et pas mal de tokens 😅). Pour la
 
 Au départ, je voulais juste une petite interface web pour lancer des agents dans des sandboxes et garder une trace de ce qu'ils faisaient. Puis je me suis pris au jeu, et de fil en aiguille c'est devenu l'Agent Factory, dont Maku est le cœur.
 
-La boussole, elle, n'a pas bougé : que ce soit **naturel pour le développeur**. Qu'on parte de Claude Code, d'OpenCode, d'un thread Slack ou d'une issue GitHub, toute la machinerie de sécurité reste en coulisses, et l'humain garde le dernier mot là où son jugement compte.
+La boussole, elle, n'a pas bougé : que ce soit **naturel pour le développeur**. Qu'on parte de Claude Code, d'OpenCode, d'un thread Slack ou d'une issue GitHub, toute la machinerie de sécurité reste en coulisses, et l'humain garde le dernier mot là où son jugement compte. L'architecture continue aussi de s'épurer au fil de l'usage : en `v0.68.0`, l'ancien mécanisme de `coordination` a été retiré au profit des **Projects**, plus lisibles et plus simples à maintenir.
 
 Quelques limites à connaître :
 
@@ -261,7 +285,7 @@ Dans le prochain article, on regardera de près les **workflows** et les **merge
 
 ## 🔖 Références
 
-* [`maku`](https://github.com/Smana/maku) : le dépôt · [site et documentation](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [quickstart sur un laptop](https://maku.build/docs/get-started/quickstart/) · [guide utilisateur](https://maku.build/docs/guide/) · [feuille de route](https://maku.build/docs/status/)
+* [`maku`](https://github.com/Smana/maku) : le dépôt · [site et documentation](https://maku.build/) · [architecture](https://maku.build/docs/concepts/architecture/) · [installation](https://maku.build/docs/install/) · [quickstart sur un laptop](https://maku.build/docs/get-started/quickstart/) · [guide utilisateur](https://maku.build/docs/use/) · [feuille de route](https://maku.build/docs/status/)
 * [Vidéo de présentation (sur maku.build)](https://maku.build/) et [démo interactive : un run complet et sa room à manipuler](https://maku.build/demo/)
 * [`ai-native-ref`](https://github.com/Smana/ai-native-ref) : le déploiement de référence · [documentation](https://airef.ogenki.io/) · [Maku sur Cloud Native Ref](https://airef.ogenki.io/docs/maku-deployment/) · [état du déploiement](https://airef.ogenki.io/docs/status/)
 * [ADR-0057 : pourquoi `ai-native-ref` a son propre dépôt](https://airef.ogenki.io/docs/decisions/0057-ai-platform-own-repository/)
