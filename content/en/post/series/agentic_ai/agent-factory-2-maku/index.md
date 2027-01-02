@@ -33,7 +33,7 @@ This time, I'm skipping the architecture diagram up front. Before diving in, her
   Your browser does not support video playback.
 </video>
 </center>
-<center><i>Maku in 90 seconds: from a single issue or a whole project to reviewed, controlled PRs (with narration and burned-in English captions).</i></center>
+<center><i>Maku <code>v0.68.0</code> in 90 seconds: from a single issue or a multi-repo project to reviewed, controlled PRs (with narration and burned-in English captions).</i></center>
 <br>
 
 Next, let's start with a dead-simple example: **I have a change to make, and I hand it to the factory from my coding agent**. We'll watch what happens, then look at the components involved. 🚀
@@ -109,7 +109,7 @@ It opens the SSO login, registers the `maku` MCP (Model Context Protocol) server
 
 One sentence, one issue, two agents, a verdict, a merge: who did what? Time to look under the hood.
 
-Maku follows the **Kubernetes operator** pattern: everything is declared in CRDs (Custom Resource Definitions—`Task`, `Room`, `AgentRun`, `MergePolicy`…) that a handful of Go controllers reconcile continuously. So a task is a Kubernetes resource like any other—you can run `kubectl get tasks`, and I love that! 😄
+Maku follows the **Kubernetes operator** pattern: everything is declared in CRDs (Custom Resource Definitions—`Task`, `Room`, `Project`, `AgentRun`, `MergePolicy`…) that a handful of Go controllers reconcile continuously. So a task is a Kubernetes resource like any other—you can run `kubectl get tasks`, and I love that! 😄
 
 {{< img src="maku-components.png" alt="Maku's components: four ways in (coding agent, Web UI, Slack, GitHub), the control plane in agent-system with maku-broker, maku-slack, maku-factory, maku-run-controller and external maku-bridge, the Agent Substrate sandbox (gVisor or microVM) of each run with zero secrets inside running maku-harness/opencode and atenet-egress, and maku-gateway as the only way out to the models and MCP tools" width="1300" link="true" caption="Four ways in, one control plane, one Agent Substrate sandbox per run — zero secrets inside the sandbox." >}}
 <br>
@@ -164,6 +164,12 @@ And when several tasks run side by side, the room list groups them by status (pu
 {{< img src="maku-rooms.png" alt="The list of Maku rooms with the top navigation bar (Rooms, Projects, Routines, Repositories), the New task button, the Open and Closed tabs, the repository filter and search bar, above recent rooms with their status, PR link, and author" width="1100" caption="The room list: quick access to every task, repository filters, and the New task button." >}}
 <br>
 
+### 🗺️ Beyond a single task: multi-repo Projects
+
+When a change spans several repositories under the same GitHub owner, you don't have to babysit a chain of issues by hand. Since `v0.68.0`, a single handoff can create a **Project**—a multi-repository plan with a dedicated approval page, explicit step-by-step blockers, and **Start / Pause / Stop** controls sharing one budget ceiling.
+
+If one repository needs a tagged release from another before moving on (`releases: "v*"`), Maku waits for that release to land and then hands the next step over to an agent automatically.
+
 ## 🚪 Other ways in
 
 Starting from my coding agent is my favorite way in, but it's not the only one. You can also kick off tasks from Slack or GitHub (the Web UI we just saw is mainly for following, steering, and approving rooms)—no matter how you start, the flow behind it is identical.
@@ -187,6 +193,8 @@ Budget    up to $2.00
 ```
 
 You adjust it by replying in the thread, then a maintainer clicks **Confirm** and off it goes. After that, Slack stays quiet: one message when the task starts, one if it needs you, one when the PR opens, and a one-line recap at the end (PR merged, cost, duration).
+
+In `v0.68.0`, **Team rooms** also connect directly to Slack: `@mention`ing someone pings them in-place in a bound channel, or opens a 1:1 DM thread synced back to the room's Team tab (with a **Mute** button to step out). For private repositories, Maku posts a zero-metadata **Lock 3** stub so no code or private context leaks into Slack. And the redesigned **App Home** groups everything you need to keep an eye on: **Needs**, **Open projects**, and **Open rooms**.
 
 ### 🐙 From GitHub
 
@@ -226,11 +234,13 @@ An agent that writes the code and then grades its own work quickly talks itself 
 The factory isn't limited to small fixes. For a new feature, everything hinges on a **well-written issue**: clear specs and verifiable acceptance criteria. With `careful`, the scoper uses them to scope the work, the judge to check the result, and the team follows it all in the same room.
 {{% /notice %}}
 
+To tune workflows without guessing, `v0.68.0` adds a **`/workflows`** page: you can inspect each workflow's stages in execution order with clear model labels, and try out a change with a cost estimate before committing any YAML. Each repository can also pick its own default workflow directly in `.github/maku.yaml`.
+
 ### 🚦 Merge policies: who gets to merge?
 
 By default, a maintainer merges. In my setup, I turned on the `approveToMerge` option: **my approval of the current commit is enough**, and the *merger* GitHub App does the rest. In the demo, a policy already covered this kind of docs fix, but it's still in `shadow` mode. In `live` mode, it would have auto-merged; here, I still made the final call.
 
-Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk changes (fixing docs, for instance): allowed files, diff size, green CI, and the reviewer's verdict. It moves through stages:
+Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk changes (fixing docs, for instance): allowed files, diff size, green CI, and the reviewer's verdict. Maku ships **5 catalog merge policies** out of the box (with `deps-minor` and `observability-rules` added in `v0.68.0`), and each one moves through stages:
 
 1. **`shadow`**: the policy watches. It records what it *would have* decided, but a human still merges.
 2. **`live`**: once it has enough good decisions under its belt, you promote it by changing one line. From then on it merges on its own, with a daily cap.
@@ -238,6 +248,12 @@ Auto-merging has to be earned. A `MergePolicy` describes a class of low-risk cha
 
 {{< img src="maku-repositories.png" alt="Maku's Repositories view listing eight repositories with their live and shadow policy counts, 30-day autonomous and after-approval merges, and the next promotion step, above the policy catalog" width="1100" caption="The Repositories view: shadow and live merge policies per repository, progress toward promotion, and the policy catalog." >}}
 <br>
+
+### 🧹 Upkeep routines and read-only probes
+
+Not every task starts from a human prompt. Maku also ships **11 starter catalog routines** for recurring maintenance (`v0.68.0` adds `ci-optimize`, `tests-coverage-gaps`, `codegen-drift`, and `vuln-triage`), alongside **6 turnkey read-only `actions-findings` probes** that run on GitHub Actions and surface issues without modifying code.
+
+On `Smana/maku`, I dogfood 4 of those probes—on its very first run, `probe-ci-audit.yaml` immediately flagged two uncached CI jobs taking 11–24 minutes on `main`. That's the kind of quiet drift you rarely notice until someone (or a scheduled probe) points at it.
 
 ## 🧭 Running it yourself
 
@@ -265,6 +281,7 @@ A few things to keep in mind:
 
 * Conversational planning on private repositories is opt-in (it requires an `internal` planner route and explicit acknowledgement; otherwise file the issue directly or use structured handoff).
 * Approve-to-merge is opt-in (off by default).
+* On the simplification side, `v0.68.0` retired the older `coordination` mechanism in favor of **Projects**—fewer overlapping concepts to explain and maintain.
 * For now, I'm the only maintainer using it day to day.
 * The cost of a task depends heavily on the model you pick.
 
